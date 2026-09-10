@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>聊天功能测试页</title>
+    <script src="https://cdn.jsdelivr.net/npm/@stomp/stompjs@7.0.0/bundles/stomp.umd.min.js"></script>
+    <style>
+        body { font-family: Consolas, monospace; margin: 20px; }
+        .row { margin-bottom: 8px; }
+        input { width: 320px; }
+        #log { height: 400px; overflow-y: auto; border: 1px solid #ccc; padding: 8px; white-space: pre-wrap; background: #fafafa; }
+    </style>
+</head>
+<body>
+<h3>聊天功能测试页</h3>
+<div class="row">token：<input id="token" placeholder="登录接口返回的token"></div>
+<div class="row">对方用户id：<input id="friendId" value="2"></div>
+<div class="row">
+    <button onclick="connect()">连接</button>
+    <button onclick="disconnect()">断开</button>
+    <button onclick="loadFriends()">拉好友列表</button>
+    <button onclick="loadHistory()">拉历史消息</button>
+</div>
+<div class="row">消息：<input id="content" value="你好呀"> <button onclick="send()">发送</button></div>
+<div id="log"></div>
+
+<script>
+    let client = null;
+
+    function log(tag, data) {
+        const el = document.getElementById('log');
+        el.textContent += `[${new Date().toLocaleTimeString()}] ${tag}: ${data}\n`;
+        el.scrollTop = el.scrollHeight;
+    }
+
+    function token() {
+        return document.getElementById('token').value.trim();
+    }
+
+    function friendId() {
+        return Number(document.getElementById('friendId').value.trim());
+    }
+
+    function connect() {
+        if (client && client.active) {
+            log('提示', '已经连接');
+            return;
+        }
+        client = new StompJs.Client({
+            brokerURL: `ws://${location.host}/ws?token=${encodeURIComponent(token())}`,
+            reconnectDelay: 5000,
+            heartbeatIncoming: 10000,
+            heartbeatOutgoing: 10000,
+            onConnect: () => {
+                log('连接成功', 'subscribing...');
+                client.subscribe('/user/queue/messages', frame => log('收到消息', frame.body));
+                client.subscribe('/user/queue/ack', frame => log('发送回执', frame.body));
+                client.subscribe('/user/queue/errors', frame => log('服务端错误', frame.body));
+                client.publish({ destination: '/app/chat.sync', body: '{}' });
+                log('同步请求', '/app/chat.sync');
+            },
+            onStompError: frame => log('STOMP错误', frame.headers['message']),
+            onWebSocketClose: evt => log('连接关闭', `code=${evt.code}`),
+        });
+        client.activate();
+    }
+
+    function disconnect() {
+        if (client) {
+            client.deactivate();
+            log('提示', '已断开');
+        }
+    }
+
+    function send() {
+        if (!client || !client.connected) {
+            log('提示', '请先连接');
+            return;
+        }
+        const body = JSON.stringify({
+            toId: friendId(),
+            content: document.getElementById('content').value,
+            tempId: String(Date.now()),
+        });
+        client.publish({
+            destination: '/app/chat.send',
+            headers: { 'content-type': 'application/json' },
+            body: body,
+        });
+        log('发送消息', body);
+    }
+
+    async function loadFriends() {
+        const res = await fetch('/chat/friends', { headers: { authorization: token() } });
+        log('好友列表', JSON.stringify(await res.json()));
+    }
+
+    async function loadHistory() {
+        const res = await fetch(`/chat/history?friendId=${friendId()}&size=20`, { headers: { authorization: token() } });
+        log('历史消息', JSON.stringify(await res.json()));
+    }
+</script>
+</body>
+</html>
