@@ -2328,6 +2328,23 @@ redis.opsForValue().set(key, JSONUtil.toJsonStr(shop), 30, TimeUnit.MINUTES);
 | `RedisKeyBuild` | 把模板 + 参数 + 环境前缀拼成最终 key | 手写字符串拼接 |
 | `RedisCache` | 序列化/反序列化 + 常用命令 | `StringRedisTemplate` + `JSONUtil` 散落各处 |
 
+**4.2.1 先新建这些文件**：
+
+| 文件 | 模块 | 说明 |
+|---|---|---|
+| `hm-dianping-framework/src/main/java/com/hmdp/redis/RedisKeyBuild.java` | framework | key 模板 + 参数 + 环境前缀 |
+| `hm-dianping-framework/src/main/java/com/hmdp/redis/RedisCache.java` | framework | 缓存接口，先只定义用得到的方法 |
+| `hm-dianping-framework/src/main/java/com/hmdp/redis/RedisCacheImpl.java` | framework | 基于 `StringRedisTemplate` + Hutool 的实现 |
+| `hm-dianping-framework/src/main/java/com/hmdp/config/RedisConfig.java` | framework | 注册 `RedisCache` bean |
+| `hm-dianping-web/src/main/java/com/hmdp/config/RedisPrefixInitializer.java` | web | 启动时读取 `hmdp.redis.prefix` |
+
+**4.2.1 要改的现有文件**：
+
+- `hm-dianping-web/src/main/java/com/hmdp/HmDianPingApplication.java`：`main()` 里 `app.addInitializers(new RedisPrefixInitializer())`
+- `hm-dianping-web/src/main/resources/application.yaml`：加 `hmdp.redis.prefix: hmdp`
+
+> 下面“你的文件”列的是**迁移完成后**要改的调用方；4.2.1 先别动它们，等 `RedisCache` 能跑通再迁。
+
 **你的文件**：`hm-dianping-framework/src/main/java/com/hmdp/utils/CacheClient.java`、`hm-dianping-service/src/main/java/com/hmdp/service/impl/ShopServiceImpl.java`、`UserServiceImpl.java`、`BlogServiceImpl.java`、`FollowServiceImpl.java`、`VoucherServiceImpl.java`、`ShopTypeServiceImpl.java`、`hm-dianping-web/src/main/java/com/hmdp/utils/RefreshTokenInterceptor.java`、`hm-dianping-web/src/main/java/com/hmdp/ws/AuthHandshakeInterceptor.java`
 
 **现在**：每个 Service/拦截器自己注入 `StringRedisTemplate`，自己拼 key、自己 `JSONUtil.toJsonStr`。登录 token 的 key 在 `UserServiceImpl` 写、在 `RefreshTokenInterceptor` 和 `AuthHandshakeInterceptor` 读，改前缀时三处必须同步。
