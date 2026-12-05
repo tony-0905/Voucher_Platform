@@ -69,6 +69,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             return Result.fail(BaseCode.SHOP_NOT_EXIST);
         }
 
+
         redisCache.set(cacheKey, shop, CacheTtl.SHOP);
         return Result.ok(shop);
     }
