@@ -2,6 +2,7 @@ package com.hmdp.ws;
 
 import com.hmdp.dto.ChatMessageDTO;
 import com.hmdp.dto.ChatSendDTO;
+import com.hmdp.exception.ChatException;
 import com.hmdp.service.IChatMessageService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.handler.annotation.MessageExceptionHandler;

@@ -13,7 +13,7 @@ import com.hmdp.service.IChatMessageService;
 import com.hmdp.service.IFollowService;
 import com.hmdp.service.IUserService;
 import com.hmdp.utils.RedisIdWorker;
-import com.hmdp.ws.ChatException;
+import com.hmdp.exception.ChatException;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;

@@ -1,4 +1,4 @@
-package com.hmdp.ws;
+package com.hmdp.exception;
 
 public class ChatException extends RuntimeException {
 
