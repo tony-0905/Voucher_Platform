@@ -2,7 +2,7 @@ package com.hmdp.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.StrUtil;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.dto.ChatMessageDTO;
 import com.hmdp.dto.ChatSendDTO;
@@ -92,11 +92,11 @@ public class ChatMessageServiceImpl extends ServiceImpl<ChatMessageMapper, ChatM
         }
         int pageSize = (size == null || size < 1 || size > MAX_PAGE_SIZE) ? 20 : size;
 
-        LambdaQueryWrapper<ChatMessage> wrapper = new LambdaQueryWrapper<>();
-        wrapper.and(w -> w.eq(ChatMessage::getFromId, userId).eq(ChatMessage::getToId, friendId))
-                .or(w -> w.eq(ChatMessage::getFromId, friendId).eq(ChatMessage::getToId, userId))
-                .lt(lastId != null, ChatMessage::getId, lastId)
-                .orderByDesc(ChatMessage::getId)
+        QueryWrapper<ChatMessage> wrapper = new QueryWrapper<>();
+        wrapper.and(w -> w.eq("from_id", userId).eq("to_id", friendId))
+                .or(w -> w.eq("from_id", friendId).eq("to_id", userId))
+                .lt(lastId != null, "id", lastId)
+                .orderByDesc("id")
                 .last("limit " + pageSize);
 
         return toDTOList(list(wrapper));

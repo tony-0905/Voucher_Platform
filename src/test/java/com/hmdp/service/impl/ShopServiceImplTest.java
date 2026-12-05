@@ -47,4 +47,13 @@ class ShopServiceImplTest {
 
     }
 
+
+    @Test
+    public void f(){
+        Shop shopById = shopService.getById(1);
+        System.out.println(shopById.toString());
+
+    }
+
+
 }

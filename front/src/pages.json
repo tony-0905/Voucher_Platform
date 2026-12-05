@@ -45,6 +45,12 @@
       }
     },
     {
+      "path": "pages/user/home",
+      "style": {
+        "navigationStyle": "custom"
+      }
+    },
+    {
       "path": "pages/profile/index",
       "style": {
         "navigationStyle": "custom"
@@ -66,6 +72,12 @@
     },
     {
       "path": "pages/chat/index",
+      "style": {
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/chat/detail",
       "style": {
         "navigationStyle": "custom"
       }

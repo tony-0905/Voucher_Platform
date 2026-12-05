@@ -28,8 +28,10 @@ public class ChatWsController {
     public void send(@Payload ChatSendDTO dto, Principal principal) {
         Long fromId = Long.valueOf(principal.getName());
         ChatMessageDTO message = chatMessageService.sendMessage(fromId, dto);
-        messagingTemplate.convertAndSendToUser(dto.getToId().toString(), "/queue/messages", message);
-        messagingTemplate.convertAndSendToUser(principal.getName(), "/queue/ack", message);
+        messagingTemplate.convertAndSendToUser(dto.getToId().toString(),
+                "/queue/messages", message);
+        messagingTemplate.convertAndSendToUser(principal.getName(),
+                "/queue/ack", message);
     }
 
     @MessageMapping("/chat.sync")

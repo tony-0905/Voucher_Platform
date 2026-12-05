@@ -638,7 +638,7 @@ authorization: {token}
 
 - **说明**：
   - 上传目录是后端硬编码 Windows 路径（`SystemConstants.IMAGE_UPLOAD_DIR`），由 Nginx 托管。
-  - 前端展示图片的完整 URL 取决于 Nginx 部署，形如：`http://{nginx-host}/imgs` + 返回的文件名，例如 `http://192.168.100.101:8080/imgs/blogs/10/3/xxx.jpg`。
+  - 前端展示图片的完整 URL 取决于 Nginx 部署，形如：`http://{nginx-host}/imgs` + 返回的文件名，例如 `http://localhost:8082/imgs/blogs/10/3/xxx.jpg`（本机 Nginx 监听 8082，前端 dev 代理 `/imgs` 已指向它）。
   - **联调前请和后端确认 Nginx 地址**；如果本地没起 Nginx，图片会 404。
   - 上传失败返回 `{"success":false,"errorMsg":"服务器异常"}`。
 

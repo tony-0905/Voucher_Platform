@@ -3,11 +3,10 @@ package com.hmdp.mapper;
 import com.hmdp.entity.Follow;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Delete;
-
-import java.util.List;
-
 import org.apache.ibatis.annotations.Select;
+
 import java.util.List;
+
 /**
  * <p>
  *  Mapper 接口
@@ -23,7 +22,7 @@ public interface FollowMapper extends BaseMapper<Follow> {
     void remove(Long userId, Long followUserId);
 
 
-    @Select("select f1.follow_user_id from tb_follow f1 " +
+    @Select("select distinct f1.follow_user_id from tb_follow f1 " +
             "join tb_follow f2 on f1.follow_user_id = f2.user_id " +
             "and f2.follow_user_id = f1.user_id " +
             "where f1.user_id = #{userId}")
