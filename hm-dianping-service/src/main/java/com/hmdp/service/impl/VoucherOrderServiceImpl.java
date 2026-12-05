@@ -24,8 +24,8 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import javax.annotation.PostConstruct;
-import javax.annotation.Resource;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.Resource;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Collection;
@@ -308,7 +308,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         log.info("用户id:",userId);
 
 
-        int count = query().eq("user_id", userId).eq("voucher_id", voucherOrder.getVoucherId()).count();
+        long count = query().eq("user_id", userId).eq("voucher_id", voucherOrder.getVoucherId()).count();
         if(count>0){
             log.error("不允许重复下单");
             return;
@@ -402,7 +402,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         Long userId = UserHolder.getUser().getId();
 
 
-        int count = query().eq("user_id", userId).eq("voucher_id", voucherId).count();
+        long count = query().eq("user_id", userId).eq("voucher_id", voucherId).count();
         if(count>0){
             return Result.fail("不能重复下单");
         }

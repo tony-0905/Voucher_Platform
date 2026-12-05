@@ -11,7 +11,7 @@ import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Controller;
 
-import javax.annotation.Resource;
+import jakarta.annotation.Resource;
 import java.security.Principal;
 import java.util.List;
 

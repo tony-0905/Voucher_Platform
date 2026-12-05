@@ -14,7 +14,7 @@ import net.sf.jsqlparser.expression.LongValue;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
-import javax.annotation.Resource;
+import jakarta.annotation.Resource;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -74,7 +74,7 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
     @Override
     public Result isFollow(Long followUserId) {
         Long userId = UserHolder.getUser().getId();
-        Integer count = query().eq("user_id", userId).eq("follow_user_id", followUserId).count();
+        long count = query().eq("user_id", userId).eq("follow_user_id", followUserId).count();
 
 
         //count > 0证明关注了,否则没有
@@ -110,8 +110,8 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
 
     @Override
     public boolean isFriend(Long userId, Long friendId) {
-        Integer count1 = query().eq("user_id", userId).eq("follow_user_id", friendId).count();
-        Integer count2 = query().eq("user_id", friendId).eq("follow_user_id", userId).count();
+        long count1 = query().eq("user_id", userId).eq("follow_user_id", friendId).count();
+        long count2 = query().eq("user_id", friendId).eq("follow_user_id", userId).count();
         return count1 > 0 && count2 > 0;
     }
 
