@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.hmdp</groupId>
+        <artifactId>hm-dianping</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>hm-dianping-service</artifactId>
+    <name>hm-dianping-service</name>
+    <description>领域与持久化：entity、mapper、service</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.hmdp</groupId>
+            <artifactId>hm-dianping-framework</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.hmdp</groupId>
+            <artifactId>hm-dianping-common</artifactId>
+        </dependency>
+    </dependencies>
+</project>
