@@ -8,6 +8,7 @@ import com.hmdp.dto.ChatMessageDTO;
 import com.hmdp.dto.ChatSendDTO;
 import com.hmdp.dto.ChatUnreadDTO;
 import com.hmdp.entity.ChatMessage;
+import com.hmdp.enums.ChatMessageStatus;
 import com.hmdp.mapper.ChatMessageMapper;
 import com.hmdp.service.IChatMessageService;
 import com.hmdp.service.IFollowService;
@@ -65,7 +66,7 @@ public class ChatMessageServiceImpl extends ServiceImpl<ChatMessageMapper, ChatM
                 .setFromId(fromId)
                 .setToId(dto.getToId())
                 .setContent(content)
-                .setStatus(0)
+                .setStatus(ChatMessageStatus.UNREAD.getCode())
                 .setCreateTime(LocalDateTime.now());
         save(message);
 
