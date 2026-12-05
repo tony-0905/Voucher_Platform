@@ -4,9 +4,12 @@ import cn.hutool.core.util.BooleanUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.hmdp.constant.RedisKeyManage;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.Shop;
 import com.hmdp.mapper.ShopMapper;
+import com.hmdp.redis.RedisCache;
+import com.hmdp.redis.RedisKeyBuild;
 import com.hmdp.service.IShopService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.utils.CacheClient;
@@ -41,15 +44,20 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     private StringRedisTemplate redis;
     @Resource
     private CacheClient cacheClient;
+    @Resource
+    private RedisCache redisCache;
 
     @Override
     public Result queryGetByid(Long id) {
+        // CacheClient 内部会自己拼 id，这里传入带环境前缀的 key 前缀
+        String shopKeyPrefix = RedisKeyBuild.rawKey(RedisKeyManage.CACHE_SHOP, "");
+
         //1.用工具类解决缓存穿透
-        Shop shop = cacheClient.queryWithPassThrough(RedisConstants.CACHE_SHOP_KEY, id, Shop.class, this::getById,
+        Shop shop = cacheClient.queryWithPassThrough(shopKeyPrefix, id, Shop.class, this::getById,
                 RedisConstants.CACHE_NULL_TTL, TimeUnit.MINUTES);
 
         //用工具类-逻辑过期时间来解决缓存击穿
-//        Shop shop = cacheClient.queryWithLogicalExpire(RedisConstants.CACHE_SHOP_KEY, id, Shop.class, this::getById,
+//        Shop shop = cacheClient.queryWithLogicalExpire(shopKeyPrefix, id, Shop.class, this::getById,
 //                RedisConstants.CACHE_NULL_TTL, TimeUnit.MINUTES);
         if (shop == null) {
             return Result.fail("店铺不存在！");
@@ -73,7 +81,8 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         if (id == null) {
             return Result.fail("店铺id不能为空");
         }
-        redis.delete(RedisConstants.CACHE_SHOP_KEY + id);
+        redisCache.del(RedisKeyBuild.createRedisKey(RedisKeyManage.CACHE_SHOP, id),
+                RedisKeyBuild.createRedisKey(RedisKeyManage.CACHE_SHOP_NULL, id));
 
         return Result.ok();
     }
