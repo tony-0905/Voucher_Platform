@@ -19,6 +19,31 @@
 - [9. 测试/上线/回滚](#9-测试上线回滚)
 - [10. 附录](#10-附录)
 
+> **路径与包名约定（先读，避免白忙）**
+>
+> 第 1–3 章记录的是“从单模块升级到 4 模块”的过程，里面的 `src/main/java/...` 是升级前的路径，不要再照它找文件。
+>
+> 从第 4 章开始，项目已经是 4 模块，文件和包的落位固定如下：
+>
+> | 内容 | 模块 | 模块内路径 |
+> |---|---|---|
+> | `dto`、`enums`、`exception`、`constant` | `hm-dianping-common` | `hm-dianping-common/src/main/java/com/hmdp/...` |
+> | Redis 封装、锁、Snowflake、Redisson 配置 | `hm-dianping-framework` | `hm-dianping-framework/src/main/java/com/hmdp/...` |
+> | `entity`、`mapper`、`service` | `hm-dianping-service` | `hm-dianping-service/src/main/java/com/hmdp/...` |
+> | `controller`、`config`、`ws`、启动类 | `hm-dianping-web` | `hm-dianping-web/src/main/java/com/hmdp/...` |
+> | `application.yaml`、`db/hmdp.sql` | `hm-dianping-web` | `hm-dianping-web/src/main/resources/...` |
+> | `mapper/*.xml`、`seckill.lua` | `hm-dianping-service` | `hm-dianping-service/src/main/resources/...` |
+> | `unLock.lua` | `hm-dianping-framework` | `hm-dianping-framework/src/main/resources/...` |
+>
+> **包名约定：模块名不进包名。** 统一 `com.hmdp.*`：
+>
+> - `com.hmdp.dto`、`com.hmdp.enums`、`com.hmdp.exception`、`com.hmdp.constant`
+> - `com.hmdp.redis`、`com.hmdp.lock`、`com.hmdp.config`（framework/web 各自持有同名包）
+> - `com.hmdp.entity`、`com.hmdp.mapper`、`com.hmdp.service`
+> - `com.hmdp.controller`、`com.hmdp.ws`
+>
+> 文档里如果还看到 `com.hmdp.common.*` 或 `com.hmdp.framework.*`，是历史写法，按上面的包名替换。
+
 ## 0. 先看路线
 
 升级分四段，**不要跳**：
@@ -111,7 +136,7 @@ curl http://localhost:8081/shop/1
 
 | 你的文件 | 现在 | 改成 | 为什么 | 验证 |
 |---|---|---|---|---|
-| `src/main/java/com/hmdp/service/impl/ChatMessageServiceImpl.java` | `import com.hmdp.ws.ChatException;`，业务层直接依赖 WebSocket 包 | 把 `ChatException` 上移到 `hm-dianping-common`，包名改为 `com.hmdp.exception` | 拆模块后 `service → web` 是反向依赖，会直接编译失败；异常本来就不属于 Web 层 | `grep -R "com.hmdp.ws" hm-dianping-service/src/main/java` 为空 |
+| `src/main/java/com/hmdp/service/impl/ChatMessageServiceImpl.java` | `import com.hmdp.ws.ChatException;`（升级前），业务层直接依赖 WebSocket 包 | 把 `ChatException` 上移到 `hm-dianping-common`，包名改为 `com.hmdp.exception` | 拆模块后 `service → web` 是反向依赖，会直接编译失败；异常本来就不属于 Web 层 | `grep -R "com.hmdp.ws" hm-dianping-service/src/main/java` 为空 |
 | `src/main/java/com/hmdp/service/IUserService.java`、`service/impl/UserServiceImpl.java`、`controller/UserController.java` | Service 接口带 `javax.servlet.http.HttpSession` 参数；实现里 `session` 实际没用到 | 去掉 `HttpSession` 参数，Service 只接收手机号/登录表单 | Service 不应该依赖 Servlet API；否则拆出的 service 模块被迫引入 `jakarta.servlet-api` | Service 模块 `grep -R "jakarta.servlet"` 为空；登录接口仍可用 |
 | `src/main/java/com/hmdp/utils/CacheClient.java`、`utils/RedisData.java`、`entity/RedisData.java` | 缓存工具在 `utils`；`RedisData` 有两个副本，`CacheClient` 用的是 `utils` 那份，`entity` 那份没人引用 | `CacheClient` 和 `utils/RedisData` 放 `hm-dianping-framework`；删除 `entity/RedisData.java` | `framework` 不能反过来依赖 `service` 的 `entity`；重复类会让 IDE/编译选择不确定 | `grep -R "class RedisData" src` 只剩一个；`mvn clean compile` 通过 |
 | `src/main/java/com/hmdp/config/GetHttpSessionConfig.java` | 继承 `javax.websocket.server.ServerEndpointConfig.Configurator`，全项目没有引用 | 删除 | 死代码；当前聊天用的是 Spring STOMP，不是原生 `@ServerEndpoint`，留着只会多一个 `javax.websocket` 迁移点 | `grep -R "GetHttpSessionConfig" src` 无引用后删除 |
@@ -1012,7 +1037,7 @@ hm-dianping-common/src/main/java/com/hmdp/
 - `jackson-databind` 是给 `ChatMessageDTO` 的 `@JsonSerialize(using = ToStringSerializer.class)` 用的；不引 Web。
 - `PasswordEncoder` 全项目无引用，删除；否则 common 还要为了 `DigestUtils` 引入 `spring-core`，不值得。
 - 不要在这里放 `CacheClient`/`RedisIdWorker`/拦截器；它们属于 framework/web。
-- 包名说明：本章机械搬迁先保留 `com.hmdp.dto` / `com.hmdp.exception`；第 4 章如果要把 `Result`、异常、常量统一收拢到 `com.hmdp.common.*`，单独做一次包重命名提交，不要和拆模块混在一起。
+- 包名说明：本章机械搬迁保留 `com.hmdp.dto` / `com.hmdp.exception`；第 4 章直接在这些包下新增 `com.hmdp.enums`、`com.hmdp.constant`，不再加一层 `com.hmdp.common`。包名调整单独提交，不要和业务改造混在一起。
 
 **为什么**：common 是唯一一个可以被所有模块依赖的模块，必须保持“无业务、无中间件”。它一旦依赖 Redis，`web` 想用 `Result` 就得先有 Redis 配置，模块边界就废了。
 
@@ -1078,7 +1103,7 @@ hm-dianping-framework/src/main/resources/
 要点：
 
 - `unLock.lua` 必须跟 `SimpleRedisLock` 在同一个模块的 resources 下，否则 framework 独立测试/复用时找不到脚本。
-- `RedissonConfig` 放 `com.hmdp.framework.config`；它只被 Spring 扫描，不需要别人 import。第 4 章的示例如果仍按旧路径 `com.hmdp.config.RedissonConfig` 写，执行时只改 package 和文件位置，代码内容不变；两种放法都能跑，但只能有一个 `RedissonClient` bean。
+- `RedissonConfig` 放 `com.hmdp.config`；它只被 Spring 扫描，不需要别人 import。第 4 章的示例如果仍按旧路径 `com.hmdp.config.RedissonConfig` 写，执行时只改 package 和文件位置，代码内容不变；两种放法都能跑，但只能有一个 `RedissonClient` bean。
 - 不要依赖 `spring-boot-starter-web`；framework 不碰 Servlet。
 - `ILcok` 是拼写错误，阶段 2 清理时改成 `ILock`（只影响 `SimpleRedisLock`，没有其他引用）。
 
@@ -1155,7 +1180,7 @@ hm-dianping-service/src/main/resources/
 - `VoucherMapper.xml` 放 service：namespace 是 `com.hmdp.mapper.VoucherMapper`，跟 Mapper 接口同模块最稳。
 - `MybatisConfig` 不在这里，按附录放 web 的 `com.hmdp.config`；service 只保留 entity/mapper/service 和资源。
 - `UserServiceImpl`/`IUserService` 的 `HttpSession` 参数在机械搬迁阶段可以先保留，但 service pom 必须临时加 `jakarta.servlet:jakarta.servlet-api`（`provided`）；不想污染依赖就先做 3.8.2。推荐先删。
-- `ChatMessageServiceImpl` 不能 import `com.hmdp.ws.ChatException`；`ChatException` 必须在 common。
+- `ChatMessageServiceImpl` 现在 import `com.hmdp.exception.ChatException`；`ChatException` 已经在 common，service 不再依赖 `ws`。
 - `VoucherOrderServiceImpl` 目前直接注入 `RedissonClient`/`RLock`；framework 已带 redisson，能编译。阶段 3 换成 `ServiceLock` 后再删掉这层直接依赖，别在拆模块时顺手重写秒杀。
 
 **为什么**：service 是业务与持久化层，应该只依赖“基础设施接口”和“公共模型”。它不应该知道 Controller、WebSocket、Servlet，也不应该自己创建 HTTP 会话。
@@ -1303,10 +1328,10 @@ curl http://localhost:8081/shop/1
 | `src/main/java/com/hmdp/dto/*` | common | `com.hmdp.dto` | 同左 |
 | `utils/UserHolder.java`、`RedisConstants.java`、`SystemConstants.java`、`RegexPatterns.java`、`RegexUtils.java` | common | `com.hmdp.utils` | 同左 |
 | `ws/ChatException.java` | common | `com.hmdp.ws`（临时） | `com.hmdp.exception` |
-| `utils/CacheClient.java`、`utils/RedisData.java` | framework | `com.hmdp.utils`（临时） | `com.hmdp.framework.redis` |
-| `utils/RedisIdWorker.java` | framework | `com.hmdp.utils`（临时） | `com.hmdp.framework.id` |
-| `utils/SimpleRedisLock.java`、`utils/ILcok.java` | framework | `com.hmdp.utils`（临时） | `com.hmdp.framework.lock` |
-| `config/RedissonConfig.java` | framework | `com.hmdp.framework.config` | 同左 |
+| `utils/CacheClient.java`、`utils/RedisData.java` | framework | `com.hmdp.utils`（临时） | `com.hmdp.redis` |
+| `utils/RedisIdWorker.java` | framework | `com.hmdp.utils`（临时） | `com.hmdp.id` |
+| `utils/SimpleRedisLock.java`、`utils/ILcok.java` | framework | `com.hmdp.utils`（临时） | `com.hmdp.lock` |
+| `config/RedissonConfig.java` | framework | `com.hmdp.config` | 同左 |
 | `resources/unLock.lua` | framework resources | `unLock.lua` | 同左 |
 | `entity/*`（除 `RedisData.java`） | service | `com.hmdp.entity` | 同左 |
 | `mapper/*` | service | `com.hmdp.mapper` | 同左 |
@@ -1457,12 +1482,12 @@ mvn -q clean package -DskipTests
 
 | 旧包/类 | 新包/类 |
 |---|---|
-| `com.hmdp.utils.CacheClient` | `com.hmdp.framework.redis.CacheClient` |
-| `com.hmdp.utils.RedisData` | `com.hmdp.framework.redis.RedisData` |
-| `com.hmdp.utils.RedisIdWorker` | `com.hmdp.framework.id.RedisIdWorker` |
-| `com.hmdp.utils.SimpleRedisLock` | `com.hmdp.framework.lock.SimpleRedisLock` |
-| `com.hmdp.utils.ILcok` | `com.hmdp.framework.lock.ILock`（顺手修拼写） |
-| `com.hmdp.config.RedissonConfig`（机械阶段若暂留） | `com.hmdp.framework.config.RedissonConfig` |
+| `com.hmdp.utils.CacheClient` | `com.hmdp.redis.CacheClient` |
+| `com.hmdp.utils.RedisData` | `com.hmdp.redis.RedisData` |
+| `com.hmdp.utils.RedisIdWorker` | `com.hmdp.id.RedisIdWorker` |
+| `com.hmdp.utils.SimpleRedisLock` | `com.hmdp.lock.SimpleRedisLock` |
+| `com.hmdp.utils.ILcok` | `com.hmdp.lock.ILock`（顺手修拼写） |
+| `com.hmdp.config.RedissonConfig`（机械阶段若暂留） | `com.hmdp.config.RedissonConfig` |
 
 更新 import；`VoucherOrderServiceImpl` 里 `SimpleRedisLock` 只出现在注释代码中，import 可以直接删。
 
@@ -1482,7 +1507,7 @@ rg -n "com\.hmdp\.utils\.(CacheClient|RedisData|RedisIdWorker|SimpleRedisLock|IL
 
 **现在**：两个 `RedisData`，`CacheClient` 用 `utils` 那份，`entity` 那份没人引用。
 
-**改成**：删除 `entity/RedisData.java`；保留 `com.hmdp.framework.redis.RedisData`；`CacheClient` 与它同包，不需要额外 import，只改包声明。
+**改成**：删除 `entity/RedisData.java`；保留 `com.hmdp.redis.RedisData`；`CacheClient` 与它同包，不需要额外 import，只改包声明。
 
 **为什么**：重复类会让“到底用哪个”变成隐式约定；放在 framework 后，`CacheClient` 不再依赖 service 的 `entity` 包。
 
@@ -1684,13 +1709,37 @@ java -jar hm-dianping-web/target/hm-dianping.jar
 
 每一步之间没有强依赖，但建议按顺序做：第 2 步的 `RedisKeyBuild` 会被第 4、6 步复用。
 
+### 4.0.1 本章文件落位表（先看再动手）
+
+| 文件 | 模块 | 包 / 完整路径 |
+|---|---|---|
+| `Result` | common | `com.hmdp.dto` → `hm-dianping-common/src/main/java/com/hmdp/dto/Result.java` |
+| `BaseCode` | common | `com.hmdp.enums` → `hm-dianping-common/src/main/java/com/hmdp/enums/BaseCode.java` |
+| `ChatMessageStatus` | common | `com.hmdp.enums` → `hm-dianping-common/src/main/java/com/hmdp/enums/ChatMessageStatus.java` |
+| `BaseException`、`HmdpFrameException`、`ArgumentException`、`ArgumentError` | common | `com.hmdp.exception` → `hm-dianping-common/src/main/java/com/hmdp/exception/` |
+| `ChatException`（已存在，别新建） | common | `com.hmdp.exception` → `hm-dianping-common/src/main/java/com/hmdp/exception/ChatException.java` |
+| `WebExceptionAdvice` | web | `com.hmdp.config` → `hm-dianping-web/src/main/java/com/hmdp/config/WebExceptionAdvice.java` |
+| `RedisKeyManage`、`CacheTtl` | common | `com.hmdp.constant` → `hm-dianping-common/src/main/java/com/hmdp/constant/` |
+| `RedisKeyBuild`、`RedisCache` | framework | `com.hmdp.redis` → `hm-dianping-framework/src/main/java/com/hmdp/redis/` |
+| `LockType`、`ServiceLocker`、`RedissonReentrantLocker`、`ServiceLockTool`、`@ServiceLock` | framework | `com.hmdp.lock` → `hm-dianping-framework/src/main/java/com/hmdp/lock/` |
+| `RedissonConfig`（已存在） | framework | `com.hmdp.config` → `hm-dianping-framework/src/main/java/com/hmdp/config/RedissonConfig.java` |
+| `BloomFilterProperties`、`BloomFilterConfig` | framework | `com.hmdp.config` → `hm-dianping-framework/src/main/java/com/hmdp/config/` |
+| `BloomFilterHandler`、`BloomFilterHandlerFactory` | framework | `com.hmdp.bloom` → `hm-dianping-framework/src/main/java/com/hmdp/bloom/` |
+| `BloomFilterDataInit` | framework | `com.hmdp.init` → `hm-dianping-framework/src/main/java/com/hmdp/init/` |
+| `SnowflakeIdGenerator`、`IdGeneratorConfig` | framework | `com.hmdp.id` / `com.hmdp.config` → `hm-dianping-framework/src/main/java/com/hmdp/` |
+| `DelayQueueConfig`、延迟队列封装 | framework | `com.hmdp.config` / `com.hmdp.delay` → `hm-dianping-framework/src/main/java/com/hmdp/` |
+
+本章后面写 `src/main/java/...` 时，先按这张表判断模块；`service/entity/mapper` 在 service，`controller/config/ws` 在 web。
+
+> 注意：`config` 包在 framework 和 web 各有一份，按类名区分——`RedissonConfig`、`BloomFilter*`、`IdGeneratorConfig`、`DelayQueueConfig` 在 framework；`MvcConfig`、`MybatisConfig`、`WebsocketConfig`、`WebExceptionAdvice` 在 web。
+
 ---
 
 ## 4.1 公共层：Result、异常、枚举、常量
 
 ### 4.1.1 `Result` 泛型化，但不改前端契约
 
-**你的文件**：`src/main/java/com/hmdp/dto/Result.java`
+**你的文件**：`hm-dianping-common/src/main/java/com/hmdp/dto/Result.java`
 
 **现在**：
 
@@ -1722,7 +1771,7 @@ public class Result {
 ```java
 package com.hmdp.dto;
 
-import com.hmdp.common.enums.BaseCode;
+import com.hmdp.enums.BaseCode;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -1777,7 +1826,7 @@ public class Result<T> {
 - `success` / `errorMsg` / `data` / `total` 四个字段没动，前端不用改。
 - 暂时**不加** `code` 字段。想加也可以，但加 `@JsonInclude(NON_NULL)`，否则老前端会突然多一个 `"code":null`。第一阶段建议只让 `BaseCode` 负责错误文案，等前端愿意配合再回传 code。
 
-**第一阶段保留 `com.hmdp.dto.Result` 这个包名**，只改泛型和静态方法，别同时改包名。阶段 2 拆模块时再用 IDE 全局 rename 到 `com.hmdp.common.result`，单独一次提交；两件事混在一起，diff 会很难审。
+**保留 `com.hmdp.dto.Result` 这个包名**，只改泛型和静态方法。当前项目已经拆完模块，`common` 模块就是它的最终位置，**不要再 rename 到 `com.hmdp.common.result`**；包名和模块名解耦，统一用 `com.hmdp.*`。
 
 **参考 plus 文件**：
 `hmdp-core-service/src/main/java/org/javaup/dto/Result.java`。plus 的 `Result` 也是非泛型改泛型、保留 `success/errorMsg/data/total`，思路可以直接用；但不要把它的 `BaseCode` 全量抄过来（见 4.1.3）。
@@ -1803,9 +1852,9 @@ curl -s http://localhost:8081/shop/1
 
 **你的文件**：
 
-- `src/main/java/com/hmdp/config/WebExceptionAdvice.java`
-- `src/main/java/com/hmdp/ws/ChatException.java`
-- 所有 `service/impl/*.java` 里的 `return Result.fail("...")`
+- `hm-dianping-web/src/main/java/com/hmdp/config/WebExceptionAdvice.java`
+- `ChatException` 已经在 `hm-dianping-common/src/main/java/com/hmdp/exception/ChatException.java`，**不要新建，也不要再放回 `ws`**
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/*.java` 里的 `return Result.fail("...")`
 
 **现在**：
 
@@ -1826,7 +1875,7 @@ public class WebExceptionAdvice {
 **改成**：三层异常 + 分类型 advice。
 
 ```java
-package com.hmdp.common.exception;
+package com.hmdp.exception;
 
 import lombok.Getter;
 
@@ -1852,9 +1901,9 @@ public class BaseException extends RuntimeException {
 ```
 
 ```java
-package com.hmdp.common.exception;
+package com.hmdp.exception;
 
-import com.hmdp.common.enums.BaseCode;
+import com.hmdp.enums.BaseCode;
 
 public class HmdpFrameException extends BaseException {
 
@@ -1873,7 +1922,7 @@ public class HmdpFrameException extends BaseException {
 ```
 
 ```java
-package com.hmdp.common.exception;
+package com.hmdp.exception;
 
 import lombok.Getter;
 
@@ -1892,7 +1941,7 @@ public class ArgumentException extends BaseException {
 ```
 
 ```java
-package com.hmdp.common.exception;
+package com.hmdp.exception;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -1910,12 +1959,12 @@ Advice 改成按类型处理：
 ```java
 package com.hmdp.config;
 
-import com.hmdp.common.enums.BaseCode;
-import com.hmdp.common.exception.ArgumentException;
-import com.hmdp.common.exception.ArgumentError;
-import com.hmdp.common.exception.HmdpFrameException;
+import com.hmdp.enums.BaseCode;
+import com.hmdp.exception.ArgumentException;
+import com.hmdp.exception.ArgumentError;
+import com.hmdp.exception.HmdpFrameException;
 import com.hmdp.dto.Result;
-import com.hmdp.ws.ChatException;
+import com.hmdp.exception.ChatException;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.validation.BindingResult;
@@ -2026,17 +2075,17 @@ curl -s http://localhost:8081/shop/999999
 
 **你的文件**：
 
-- `src/main/java/com/hmdp/entity/VoucherOrder.java`（status 1~6 只有注释）
-- `src/main/java/com/hmdp/entity/ChatMessage.java`（status 0/1）
-- `src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java`（“库存不足/不能重复下单”散落）
-- `src/main/java/com/hmdp/service/impl/ChatMessageServiceImpl.java`（`setStatus(0)` 魔法值）
+- `hm-dianping-service/src/main/java/com/hmdp/entity/VoucherOrder.java`（status 1~6 只有注释）
+- `hm-dianping-service/src/main/java/com/hmdp/entity/ChatMessage.java`（status 0/1）
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java`（“库存不足/不能重复下单”散落）
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/ChatMessageServiceImpl.java`（`setStatus(0)` 魔法值）
 
 **现在**：状态是 `Integer`，业务错误是字符串，靠注释沟通。
 
 **改成**：只建三个枚举，别把 plus 的 `BaseCode` 全量搬。
 
 ```java
-package com.hmdp.common.enums;
+package com.hmdp.enums;
 
 import lombok.Getter;
 
@@ -2084,7 +2133,7 @@ public enum BaseCode {
 ```
 
 ```java
-package com.hmdp.common.enums;
+package com.hmdp.enums;
 
 import lombok.Getter;
 
@@ -2139,7 +2188,7 @@ public enum VoucherOrderStatus implements IEnum<Integer> {
 
 ### 4.1.4 常量：key 和 TTL 分家
 
-**你的文件**：`src/main/java/com/hmdp/utils/RedisConstants.java`
+**你的文件**：`hm-dianping-common/src/main/java/com/hmdp/utils/RedisConstants.java`
 
 **现在**：
 
@@ -2163,7 +2212,7 @@ public class RedisConstants {
 **改成**：key 进 `RedisKeyManage` 枚举，TTL 进 `CacheTtl`，用 `Duration` 带单位。
 
 ```java
-package com.hmdp.common.constant;
+package com.hmdp.constant;
 
 import lombok.Getter;
 
@@ -2203,7 +2252,7 @@ RedisKeyBuild signKey = RedisKeyBuild.createRedisKey(
 ```
 
 ```java
-package com.hmdp.common.constant;
+package com.hmdp.constant;
 
 import java.time.Duration;
 
@@ -2279,19 +2328,19 @@ redis.opsForValue().set(key, JSONUtil.toJsonStr(shop), 30, TimeUnit.MINUTES);
 | `RedisKeyBuild` | 把模板 + 参数 + 环境前缀拼成最终 key | 手写字符串拼接 |
 | `RedisCache` | 序列化/反序列化 + 常用命令 | `StringRedisTemplate` + `JSONUtil` 散落各处 |
 
-**你的文件**：`src/main/java/com/hmdp/utils/CacheClient.java`、`ShopServiceImpl.java`、`UserServiceImpl.java`、`BlogServiceImpl.java`、`FollowServiceImpl.java`、`VoucherServiceImpl.java`、`ShopTypeServiceImpl.java`、`RefreshTokenInterceptor.java`、`AuthHandshakeInterceptor.java`
+**你的文件**：`hm-dianping-framework/src/main/java/com/hmdp/utils/CacheClient.java`、`hm-dianping-service/src/main/java/com/hmdp/service/impl/ShopServiceImpl.java`、`UserServiceImpl.java`、`BlogServiceImpl.java`、`FollowServiceImpl.java`、`VoucherServiceImpl.java`、`ShopTypeServiceImpl.java`、`hm-dianping-web/src/main/java/com/hmdp/utils/RefreshTokenInterceptor.java`、`hm-dianping-web/src/main/java/com/hmdp/ws/AuthHandshakeInterceptor.java`
 
 **现在**：每个 Service/拦截器自己注入 `StringRedisTemplate`，自己拼 key、自己 `JSONUtil.toJsonStr`。登录 token 的 key 在 `UserServiceImpl` 写、在 `RefreshTokenInterceptor` 和 `AuthHandshakeInterceptor` 读，改前缀时三处必须同步。
 
-**改成**：新增 `com.hmdp.framework.redis` 包，业务只依赖 `RedisCache`。
+**改成**：新增 `com.hmdp.redis` 包，业务只依赖 `RedisCache`。
 
 #### 1）`RedisKeyBuild`
 
 ```java
-package com.hmdp.framework.redis;
+package com.hmdp.redis;
 
 import cn.hutool.core.util.StrUtil;
-import com.hmdp.common.constant.RedisKeyManage;
+import com.hmdp.constant.RedisKeyManage;
 import lombok.Getter;
 
 import java.util.Objects;
@@ -2361,7 +2410,7 @@ public final class RedisKeyBuild {
 ```java
 package com.hmdp.config;
 
-import com.hmdp.framework.redis.RedisKeyBuild;
+import com.hmdp.redis.RedisKeyBuild;
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 
@@ -2408,7 +2457,7 @@ hmdp:
 #### 2）`RedisCache`：先只定义你会用的方法
 
 ```java
-package com.hmdp.framework.redis;
+package com.hmdp.redis;
 
 import org.springframework.data.redis.core.StringRedisTemplate;
 
@@ -2452,7 +2501,7 @@ public interface RedisCache {
 实现（关键方法，不是全部）：
 
 ```java
-package com.hmdp.framework.redis;
+package com.hmdp.redis;
 
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONUtil;
@@ -2569,8 +2618,8 @@ public class RedisCacheImpl implements RedisCache {
 ```java
 package com.hmdp.config;
 
-import com.hmdp.framework.redis.RedisCache;
-import com.hmdp.framework.redis.RedisCacheImpl;
+import com.hmdp.redis.RedisCache;
+import com.hmdp.redis.RedisCacheImpl;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -2816,7 +2865,7 @@ plus 的秒杀 key 用 `seckill:stock:{%s}`，`{}` 是 Redis Cluster 的 hash ta
 
 ### 4.3.1 先把 `RedissonConfig` 的地址统一
 
-**你的文件**：`src/main/java/com/hmdp/config/RedissonConfig.java`
+**你的文件**：`hm-dianping-framework/src/main/java/com/hmdp/config/RedissonConfig.java`
 
 **现在**：
 
@@ -2909,9 +2958,9 @@ redis-cli CLIENT LIST | findstr 192.168.100.101
 
 **你的文件**：
 
-- `src/main/java/com/hmdp/utils/SimpleRedisLock.java`
-- `src/main/java/com/hmdp/utils/ILcok.java`（拼写是 `ILcok`，不是 `ILock`）
-- `src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java`（220 行、377 行裸 `RLock`）
+- `hm-dianping-framework/src/main/java/com/hmdp/utils/SimpleRedisLock.java`
+- `hm-dianping-framework/src/main/java/com/hmdp/utils/ILcok.java`（拼写是 `ILcok`，不是 `ILock`）
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java`（220 行、377 行裸 `RLock`）
 
 **现在**：
 
@@ -2942,7 +2991,7 @@ try {
 #### 1）锁类型
 
 ```java
-package com.hmdp.framework.lock;
+package com.hmdp.lock;
 
 public enum LockType {
     Reentrant,  // 可重入，最常用
@@ -2964,7 +3013,7 @@ public enum LockType {
 #### 2）`ServiceLocker` 接口
 
 ```java
-package com.hmdp.framework.lock;
+package com.hmdp.lock;
 
 import org.redisson.api.RLock;
 
@@ -2987,7 +3036,7 @@ public interface ServiceLocker {
 实现（可重入）：
 
 ```java
-package com.hmdp.framework.lock;
+package com.hmdp.lock;
 
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
@@ -3042,11 +3091,11 @@ public class RedissonReentrantLocker implements ServiceLocker {
 #### 3）`ServiceLockTool`
 
 ```java
-package com.hmdp.framework.lock;
+package com.hmdp.lock;
 
-import com.hmdp.common.enums.BaseCode;
-import com.hmdp.common.exception.HmdpFrameException;
-import com.hmdp.framework.redis.RedisKeyBuild;
+import com.hmdp.enums.BaseCode;
+import com.hmdp.exception.HmdpFrameException;
+import com.hmdp.redis.RedisKeyBuild;
 import org.redisson.api.RLock;
 
 import java.util.concurrent.TimeUnit;
@@ -3133,7 +3182,7 @@ public class ServiceLockFactory {
 #### 4）`@ServiceLock` 注解
 
 ```java
-package com.hmdp.framework.lock;
+package com.hmdp.lock;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
@@ -3168,7 +3217,7 @@ SpEL 依赖参数名：
 锁的业务名统一放常量，别在注解里写裸字符串：
 
 ```java
-package com.hmdp.common.constant;
+package com.hmdp.constant;
 
 public final class DistributedLockConstants {
 
@@ -3327,7 +3376,7 @@ try {
 
 ### 4.3.4 重复执行限制：`@RepeatExecuteLimit`
 
-**你的文件**：`src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java`、`FollowServiceImpl.java`、`BlogServiceImpl.java`
+**你的文件**：`hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java`、`hm-dianping-service/src/main/java/com/hmdp/service/impl/FollowServiceImpl.java`、`hm-dianping-service/src/main/java/com/hmdp/service/impl/BlogServiceImpl.java`
 
 **现在**：
 
@@ -3468,7 +3517,7 @@ Redisson 的 `RBloomFilter` 用 Redis String 的 bitmap 实现，**不需要 Red
 
 ### 4.4.2 接入：配置 + Handler + 初始化
 
-**你的文件**：`src/main/java/com/hmdp/service/impl/ShopServiceImpl.java`、`VoucherServiceImpl.java`
+**你的文件**：`hm-dianping-service/src/main/java/com/hmdp/service/impl/ShopServiceImpl.java`、`hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherServiceImpl.java`
 
 **现在**：没有布隆过滤器，查询直接打 DB。
 
@@ -3519,9 +3568,9 @@ public class BloomFilterProperties {
 Handler：
 
 ```java
-package com.hmdp.framework.bloom;
+package com.hmdp.bloom;
 
-import com.hmdp.framework.redis.RedisKeyBuild;
+import com.hmdp.redis.RedisKeyBuild;
 import org.redisson.api.RBloomFilter;
 import org.redisson.api.RedissonClient;
 
@@ -3591,7 +3640,7 @@ public class BloomFilterConfig {
 package com.hmdp.init;
 
 import com.hmdp.entity.Shop;
-import com.hmdp.framework.bloom.BloomFilterHandler;
+import com.hmdp.bloom.BloomFilterHandler;
 import com.hmdp.service.IShopService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -3788,7 +3837,7 @@ redis-cli --scan --pattern '*shop-id-bloom*'
 
 ### 4.5.1 你现在的 `RedisIdWorker` 有什么问题
 
-**你的文件**：`src/main/java/com/hmdp/utils/RedisIdWorker.java`
+**你的文件**：`hm-dianping-framework/src/main/java/com/hmdp/utils/RedisIdWorker.java`
 
 ```java
 private static final long BEGIN_TIMESTAMP = 1767225600L;
@@ -3827,7 +3876,7 @@ public long nextId(String keyPrefix) {
 
 ### 4.5.2 接入 `SnowflakeIdGenerator`
 
-**你的文件**：`src/main/java/com/hmdp/utils/RedisIdWorker.java`、`VoucherOrderServiceImpl.java`、`ChatMessageServiceImpl.java`
+**你的文件**：`hm-dianping-framework/src/main/java/com/hmdp/utils/RedisIdWorker.java`、`hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java`、`hm-dianping-service/src/main/java/com/hmdp/service/impl/ChatMessageServiceImpl.java`
 
 **现在**：
 
@@ -3842,7 +3891,7 @@ long orderId = redisIdWorker.nextId("order");
 ```java
 package com.hmdp.config;
 
-import com.hmdp.framework.id.SnowflakeIdGenerator;
+import com.hmdp.id.SnowflakeIdGenerator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -4456,8 +4505,8 @@ redis-cli LLEN hmdp:delay:order:cancel
 
 **你的文件**
 
-- `src/main/java/com/hmdp/entity/User.java`
-- `src/main/java/com/hmdp/entity/UserInfo.java`
+- `hm-dianping-service/src/main/java/com/hmdp/entity/User.java`
+- `hm-dianping-service/src/main/java/com/hmdp/entity/UserInfo.java`
 - `src/main/resources/db/hmdp.sql`（`tb_user` 在第 194 行，`tb_user_info` 在第 1219 行）
 
 **现在**
@@ -4635,8 +4684,8 @@ EXPLAIN SELECT user_id FROM tb_user_phone WHERE phone = '13686869696';
 
 **你的文件**
 
-- `src/main/java/com/hmdp/service/impl/UserServiceImpl.java`（第 95 行）
-- `src/main/java/com/hmdp/service/IUserService.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/UserServiceImpl.java`（第 95 行）
+- `hm-dianping-service/src/main/java/com/hmdp/service/IUserService.java`
 
 **现在**
 
@@ -4789,8 +4838,8 @@ WHERE u.phone = '13900000001';
 
 **你的文件**
 
-- `src/main/java/com/hmdp/service/impl/UserServiceImpl.java`（第 192~200 行 `createNewUser`）
-- `src/main/java/com/hmdp/utils/RedisIdWorker.java`（如果还在用）
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/UserServiceImpl.java`（第 192~200 行 `createNewUser`）
+- `hm-dianping-framework/src/main/java/com/hmdp/utils/RedisIdWorker.java`（如果还在用）
 
 **现在**
 
@@ -4937,8 +4986,8 @@ curl.exe -s "http://localhost:8081/user/1"
 
 **你的文件**
 
-- `src/main/java/com/hmdp/service/impl/UserServiceImpl.java`（第 47、113、141~148 行）
-- `src/main/java/com/hmdp/controller/UserController.java`（第 64~68 行）
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/UserServiceImpl.java`（第 47、113、141~148 行）
+- `hm-dianping-web/src/main/java/com/hmdp/controller/UserController.java`（第 64~68 行）
 
 **现在**
 
@@ -5038,9 +5087,9 @@ curl.exe -s "http://localhost:8081/user/me" -H "authorization: $tokenA"
 
 **你的文件**
 
-- `src/main/java/com/hmdp/controller/UserController.java`（第 77~89 行）
-- `src/main/java/com/hmdp/service/IUserInfoService.java`
-- `src/main/java/com/hmdp/service/impl/UserInfoServiceImpl.java`
+- `hm-dianping-web/src/main/java/com/hmdp/controller/UserController.java`（第 77~89 行）
+- `hm-dianping-service/src/main/java/com/hmdp/service/IUserInfoService.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/UserInfoServiceImpl.java`
 
 **现在**
 
@@ -5226,9 +5275,9 @@ curl.exe -i "http://localhost:8081/user/me"
 
 **你的文件**
 
-- `src/main/java/com/hmdp/service/impl/ShopServiceImpl.java`（第 46~61 行）
-- `src/main/java/com/hmdp/utils/CacheClient.java`
-- `src/main/java/com/hmdp/utils/RedisConstants.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/ShopServiceImpl.java`（第 46~61 行）
+- `hm-dianping-framework/src/main/java/com/hmdp/utils/CacheClient.java`
+- `hm-dianping-common/src/main/java/com/hmdp/utils/RedisConstants.java`
 
 **现在**
 
@@ -5301,9 +5350,9 @@ Shop shop = cacheClient.queryWithPassThrough(
 
 **你的文件**
 
-- `src/main/java/com/hmdp/utils/CacheClient.java`
-- `src/main/java/com/hmdp/service/impl/ShopServiceImpl.java`
-- 新增 `src/main/java/com/hmdp/config/BloomFilterConfig.java`（或第 4 章的 `BloomFilterHandlerFactory`）
+- `hm-dianping-framework/src/main/java/com/hmdp/utils/CacheClient.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/ShopServiceImpl.java`
+- 新增 `hm-dianping-framework/src/main/java/com/hmdp/config/BloomFilterConfig.java`（或第 4 章的 `BloomFilterHandlerFactory`）
 
 **现在**
 
@@ -5421,7 +5470,7 @@ redis-cli TTL    "cache:shop:null:999999999"   # <= 300
 
 **你的文件**
 
-- `src/main/java/com/hmdp/utils/CacheClient.java`（第 127~174 行）
+- `hm-dianping-framework/src/main/java/com/hmdp/utils/CacheClient.java`（第 127~174 行）
 
 **现在**
 
@@ -5531,8 +5580,8 @@ ab -n 1000 -c 100 http://localhost:8081/shop/1
 
 **你的文件**
 
-- `src/main/java/com/hmdp/utils/CacheClient.java`（第 81~124 行）
-- `src/main/java/com/hmdp/utils/RedisData.java`（**注意：`entity/RedisData.java` 是没人用的重复类，删掉它**）
+- `hm-dianping-framework/src/main/java/com/hmdp/utils/CacheClient.java`（第 81~124 行）
+- `hm-dianping-framework/src/main/java/com/hmdp/utils/RedisData.java`（**注意：`entity/RedisData.java` 是没人用的重复类，删掉它**）
 
 **现在**
 
@@ -5676,9 +5725,9 @@ ab -n 100 -c 20 http://localhost:8081/shop/2
 
 **你的文件**
 
-- `src/main/java/com/hmdp/utils/RedisConstants.java`
-- `src/main/java/com/hmdp/utils/CacheClient.java`
-- `src/main/java/com/hmdp/service/impl/ShopServiceImpl.java`
+- `hm-dianping-common/src/main/java/com/hmdp/utils/RedisConstants.java`
+- `hm-dianping-framework/src/main/java/com/hmdp/utils/CacheClient.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/ShopServiceImpl.java`
 
 **现在**
 
@@ -5725,9 +5774,9 @@ for i in $(seq 1 100); do redis-cli TTL "cache:shop:info:$i"; done | sort | uniq
 
 **你的文件**
 
-- `src/main/java/com/hmdp/service/impl/ShopServiceImpl.java`（第 67~80 行）
-- `src/main/java/com/hmdp/utils/RedisConstants.java`
-- `src/main/java/com/hmdp/controller/ShopController.java`（第 49~55 行）
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/ShopServiceImpl.java`（第 67~80 行）
+- `hm-dianping-common/src/main/java/com/hmdp/utils/RedisConstants.java`
+- `hm-dianping-web/src/main/java/com/hmdp/controller/ShopController.java`（第 49~55 行）
 
 **现在**
 
@@ -5946,7 +5995,7 @@ curl http://localhost:8081/shop/1
 
 **你的文件**
 
-- `src/main/java/com/hmdp/service/impl/ShopServiceImpl.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/ShopServiceImpl.java`
 
 **现在**
 
@@ -6431,15 +6480,15 @@ ALTER TABLE `tb_user` DROP INDEX `uniqe_key_phone`;
 
 | 文件 | 现在干什么 | 问题级别 |
 |---|---|---|
-| `src/main/java/com/hmdp/service/impl/VoucherServiceImpl.java` | 发券、写秒杀库存到 Redis | 中 |
-| `src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java` | Lua 扣减 + Redis Stream 生产/消费 + 落库 | **高** |
+| `hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherServiceImpl.java` | 发券、写秒杀库存到 Redis | 中 |
+| `hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java` | Lua 扣减 + Redis Stream 生产/消费 + 落库 | **高** |
 | `src/main/resources/seckill.lua` | 扣库存、一人一单、XADD | **高** |
-| `src/main/java/com/hmdp/controller/VoucherController.java` | 发券、券列表 | 低 |
-| `src/main/java/com/hmdp/controller/VoucherOrderController.java` | 只有一个秒杀接口 | 中 |
-| `src/main/java/com/hmdp/service/impl/SeckillVoucherServiceImpl.java` | 空壳 `ServiceImpl` | 低 |
-| `src/main/java/com/hmdp/entity/SeckillVoucher.java` | 主键是 `voucher_id`，没有 `init_stock` | 中 |
-| `src/main/java/com/hmdp/entity/VoucherOrder.java` | 没有 `reconciliation_status` | 中 |
-| `src/main/java/com/hmdp/utils/RedisIdWorker.java` | 基于 Redis 自增的订单 ID | 低（可换雪花） |
+| `hm-dianping-web/src/main/java/com/hmdp/controller/VoucherController.java` | 发券、券列表 | 低 |
+| `hm-dianping-web/src/main/java/com/hmdp/controller/VoucherOrderController.java` | 只有一个秒杀接口 | 中 |
+| `hm-dianping-service/src/main/java/com/hmdp/service/impl/SeckillVoucherServiceImpl.java` | 空壳 `ServiceImpl` | 低 |
+| `hm-dianping-service/src/main/java/com/hmdp/entity/SeckillVoucher.java` | 主键是 `voucher_id`，没有 `init_stock` | 中 |
+| `hm-dianping-service/src/main/java/com/hmdp/entity/VoucherOrder.java` | 没有 `reconciliation_status` | 中 |
+| `hm-dianping-framework/src/main/java/com/hmdp/utils/RedisIdWorker.java` | 基于 Redis 自增的订单 ID | 低（可换雪花） |
 
 ### 6.1.2 现在的链路（照代码画）
 
@@ -6496,7 +6545,7 @@ VoucherOrderController.seckillVoucher
 
 ## 6.2 表结构：先加列、加两张表
 
-> **你的文件**：`src/main/java/com/hmdp/entity/SeckillVoucher.java`、`VoucherOrder.java`、`mapper/SeckillVoucherMapper.java`
+> **你的文件**：`hm-dianping-service/src/main/java/com/hmdp/entity/SeckillVoucher.java`、`VoucherOrder.java`、`mapper/SeckillVoucherMapper.java`
 > **现在**：`tb_seckill_voucher` 主键是 `voucher_id`，没有初始库存/人群字段；`tb_voucher_order` 没有对账状态；没有路由表和对账日志表。
 > **改成**：加 `init_stock`（可选加 `allowed_levels`/`min_level`）、`tb_voucher_order.reconciliation_status`、新表 `tb_voucher_order_router`、`tb_voucher_reconcile_log`。
 > **为什么**：Kafka 异步落单后，你必须能回答三个问题：这单落没落？库存扣没扣？出了问题拿什么修？这三张表就是答案。
@@ -6697,7 +6746,7 @@ plus 只有两个状态：
 
 ## 6.3 `VoucherServiceImpl`：发券与库存预热
 
-> **你的文件**：`src/main/java/com/hmdp/service/impl/VoucherServiceImpl.java`
+> **你的文件**：`hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherServiceImpl.java`
 > **现在**：`addSeckillVoucher` 在 `@Transactional` 里 `save(voucher)` → `save(seckillVoucher)` → `redis.set(stock)`，Redis 没 TTL。
 > **改成**：DB 写完后 `afterCommit` 再写 Redis；库存 key 带 TTL（到活动结束 + 1 天）；补一个 `loadVoucherStock(voucherId)` 做懒加载。
 > **为什么**：现在的顺序是“DB 还没提交，Redis 已经有库存”。如果 DB 回滚，Redis 会留下一个不存在的券的库存；如果 Redis 写失败，DB 事务回滚（这个还算对）。更常见的是 Redis 重启/被清空，库存 key 没了，而你的 Lua 把“key 不存在”判成“库存不足”，整个活动直接废掉。
@@ -6880,7 +6929,7 @@ plus 的 `VoucherServiceImpl` 还有两个方法本章不展开：
 
 ## 6.4 访问令牌 + 限流
 
-> **你的文件**：`src/main/java/com/hmdp/controller/VoucherOrderController.java`、新增 `service/SeckillAccessTokenService`、新增 `service/SeckillRateLimitService`
+> **你的文件**：`hm-dianping-web/src/main/java/com/hmdp/controller/VoucherOrderController.java`、新增 `service/SeckillAccessTokenService`、新增 `service/SeckillRateLimitService`
 > **现在**：`POST /voucher-order/seckill/{id}` 裸奔，谁都能打；没有令牌、没有限流、没有防重放。
 > **改成**：拆成两个接口——先 `GET .../seckill/token/{id}` 拿一次性令牌，再 `POST .../seckill/{id}?accessToken=xxx` 下单；两个接口都过限流。
 > **为什么**：秒杀最贵的是“打到 Redis/DB 的那一下”。令牌把“想买的人”和“能下单的人”分开：令牌接口可以慢慢限流，下单接口只认令牌；令牌一次性消费，脚本重放也没用。
@@ -7079,7 +7128,7 @@ public class VoucherOrderController {
 
 ## 6.5 Lua 原子扣减
 
-> **你的文件**：`src/main/resources/seckill.lua`、`src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java`
+> **你的文件**：`src/main/resources/seckill.lua`、`hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java`
 > **现在**：脚本里 `get → sismember → incrby → sadd → XADD`，返回 1/2，没有时间窗、没有状态、没有流水、key 写死。
 > **改成**：`KEYS` 传 key（带 hash tag），`TIME` 判时间窗，校验状态，扣减后写 `seckill:trace:log:{voucherId}`，返回 JSON（code + before/deduct/after）。
 > **为什么**：Lua 保证“查库存 + 查重 + 扣减 + 记用户 + 记流水”原子；返回数量是为了让 Kafka 消息带上 `beforeQty/afterQty`，回滚和对账才有依据。
@@ -8784,27 +8833,27 @@ plus 用 Micrometer 记了 `seckill_access_token_*`、`seckill_rollback_*` 这�
 | `src/main/resources/lua/seckillVoucherRollBack.lua` | 新增 |
 | `src/main/resources/lua/seckill_access_token.lua` | 新增 |
 | `src/main/resources/lua/rate_limit_fixed.lua` | 新增 |
-| `src/main/java/com/hmdp/lua/SeckillVoucherOperate.java` | 新增 |
-| `src/main/java/com/hmdp/lua/SeckillVoucherDomain.java` | 新增 |
-| `src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java` | 重写：删 Stream，改 Kafka 生产；`createVoucherOrder` 改消息入参 + 抛异常 + 路由/流水 |
-| `src/main/java/com/hmdp/service/IVoucherOrderService.java` | 删 `createVoucherOrder(VoucherOrder)`/`handleVoucherOrder`，加 `createVoucherOrder(SeckillVoucherMessage)`、查询、取消 |
-| `src/main/java/com/hmdp/service/impl/VoucherServiceImpl.java` | `addSeckillVoucher` 改 afterCommit + TTL；`addVoucher` 走统一入口 |
-| `src/main/java/com/hmdp/service/ISeckillVoucherService.java` | 加 `loadVoucherStock`、`queryByVoucherId`、`rollbackStock` |
-| `src/main/java/com/hmdp/service/impl/SeckillVoucherServiceImpl.java` | 实现上面三个方法 |
-| `src/main/java/com/hmdp/mapper/SeckillVoucherMapper.java` | 加 `@Update("UPDATE ... SET stock = stock + 1 WHERE voucher_id = #{voucherId} AND stock < init_stock")` |
-| `src/main/java/com/hmdp/controller/VoucherOrderController.java` | 加令牌、限流、查询、取消 |
-| `src/main/java/com/hmdp/controller/VoucherController.java` | `addVoucher` 走 Service，不直接 `save` |
-| `src/main/java/com/hmdp/mq/SeckillVoucherProducer.java` | 新增 |
-| `src/main/java/com/hmdp/mq/SeckillVoucherConsumer.java` | 新增 |
-| `src/main/java/com/hmdp/mq/message/SeckillVoucherMessage.java` | 新增 |
-| `src/main/java/com/hmdp/service/SeckillRollbackService.java` | 新增 |
-| `src/main/java/com/hmdp/service/impl/VoucherOrderRouterServiceImpl.java` | 新增（按 orderId 查路由） |
-| `src/main/java/com/hmdp/service/impl/VoucherReconcileLogServiceImpl.java` | 新增（写/查对账流水） |
-| `src/main/java/com/hmdp/entity/VoucherOrderRouter.java` | 新增 |
-| `src/main/java/com/hmdp/entity/VoucherReconcileLog.java` | 新增 |
-| `src/main/java/com/hmdp/entity/RollbackFailureLog.java` + `service/RollbackFailureLogService.java` | 新增（补偿失败落库） |
-| `src/main/java/com/hmdp/enums/{LogType,BusinessType,OrderStatus,ReconciliationStatus}.java` | 新增 |
-| `src/main/java/com/hmdp/task/ReconciliationTask.java` | 新增 |
+| `hm-dianping-service/src/main/java/com/hmdp/lua/SeckillVoucherOperate.java` | 新增 |
+| `hm-dianping-service/src/main/java/com/hmdp/lua/SeckillVoucherDomain.java` | 新增 |
+| `hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java` | 重写：删 Stream，改 Kafka 生产；`createVoucherOrder` 改消息入参 + 抛异常 + 路由/流水 |
+| `hm-dianping-service/src/main/java/com/hmdp/service/IVoucherOrderService.java` | 删 `createVoucherOrder(VoucherOrder)`/`handleVoucherOrder`，加 `createVoucherOrder(SeckillVoucherMessage)`、查询、取消 |
+| `hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherServiceImpl.java` | `addSeckillVoucher` 改 afterCommit + TTL；`addVoucher` 走统一入口 |
+| `hm-dianping-service/src/main/java/com/hmdp/service/ISeckillVoucherService.java` | 加 `loadVoucherStock`、`queryByVoucherId`、`rollbackStock` |
+| `hm-dianping-service/src/main/java/com/hmdp/service/impl/SeckillVoucherServiceImpl.java` | 实现上面三个方法 |
+| `hm-dianping-service/src/main/java/com/hmdp/mapper/SeckillVoucherMapper.java` | 加 `@Update("UPDATE ... SET stock = stock + 1 WHERE voucher_id = #{voucherId} AND stock < init_stock")` |
+| `hm-dianping-web/src/main/java/com/hmdp/controller/VoucherOrderController.java` | 加令牌、限流、查询、取消 |
+| `hm-dianping-web/src/main/java/com/hmdp/controller/VoucherController.java` | `addVoucher` 走 Service，不直接 `save` |
+| `hm-dianping-service/src/main/java/com/hmdp/mq/SeckillVoucherProducer.java` | 新增 |
+| `hm-dianping-service/src/main/java/com/hmdp/mq/SeckillVoucherConsumer.java` | 新增 |
+| `hm-dianping-service/src/main/java/com/hmdp/mq/message/SeckillVoucherMessage.java` | 新增 |
+| `hm-dianping-service/src/main/java/com/hmdp/service/SeckillRollbackService.java` | 新增 |
+| `hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherOrderRouterServiceImpl.java` | 新增（按 orderId 查路由） |
+| `hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherReconcileLogServiceImpl.java` | 新增（写/查对账流水） |
+| `hm-dianping-service/src/main/java/com/hmdp/entity/VoucherOrderRouter.java` | 新增 |
+| `hm-dianping-service/src/main/java/com/hmdp/entity/VoucherReconcileLog.java` | 新增 |
+| `hm-dianping-service/src/main/java/com/hmdp/entity/RollbackFailureLog.java` + `service/RollbackFailureLogService.java` | 新增（补偿失败落库） |
+| `hm-dianping-common/src/main/java/com/hmdp/enums/{LogType,BusinessType,OrderStatus,ReconciliationStatus}.java` | 新增 |
+| `hm-dianping-service/src/main/java/com/hmdp/task/ReconciliationTask.java` | 新增 |
 | `src/main/resources/application.yaml` | 加 `spring.kafka.*` |
 | `pom.xml` | 加 `spring-kafka` |
 
@@ -12159,7 +12208,7 @@ Kafka 事务的代价：
 
 | 文件 | 现在 | 迁移动作 |
 |---|---|---|
-| `src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java` | `@PostConstruct` 启动 `VoucherOrderHandler`，`XREADGROUP`/`XACK`/`handlerPendingList` | 删除消费线程；生产改发 Kafka；新增 `createVoucherOrderV2` |
+| `hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java` | `@PostConstruct` 启动 `VoucherOrderHandler`，`XREADGROUP`/`XACK`/`handlerPendingList` | 删除消费线程；生产改发 Kafka；新增 `createVoucherOrderV2` |
 | `src/main/resources/seckill.lua` | 扣库存 + `SADD` + `XADD` | 删除 `XADD`；返回扣减数量 |
 | `src/main/resources/application.yaml` | 只有 Redis/MySQL | 加 `spring.kafka` |
 | `pom.xml` | 无 Kafka 依赖 | 加 `spring-kafka` |
@@ -13892,13 +13941,13 @@ D:\java-project\xaingmu\hmdp-plus\
 
 **你的文件**
 
-- `src/main/java/com/hmdp/entity/SeckillVoucher.java`、`VoucherOrder.java`、`UserInfo.java`
-- `src/main/java/com/hmdp/service/impl/VoucherServiceImpl.java`、`VoucherOrderServiceImpl.java`
-- `src/main/java/com/hmdp/controller/VoucherController.java`、`VoucherOrderController.java`
+- `hm-dianping-service/src/main/java/com/hmdp/entity/SeckillVoucher.java`、`VoucherOrder.java`、`UserInfo.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherServiceImpl.java`、`VoucherOrderServiceImpl.java`
+- `hm-dianping-web/src/main/java/com/hmdp/controller/VoucherController.java`、`VoucherOrderController.java`
 - `src/main/resources/seckill.lua`
-- 新增：`com.hmdp.common.enums.SubscribeStatus`、`LogType`、`BusinessType`、`ReconciliationStatus`
+- 新增：`com.hmdp.enums.SubscribeStatus`、`LogType`、`BusinessType`、`ReconciliationStatus`
 - 新增：`VoucherOrderRouter`、`VoucherReconcileLog`、`RollbackFailureLog` 三套 entity/mapper/service
-- 新增：`com.hmdp.framework.delay` 下的延迟队列封装
+- 新增：`com.hmdp.delay` 下的延迟队列封装
 - 新增：`com.hmdp.service.delay.ConsumerDelayedVoucherReminder`、`DelayedVoucherReminderMessage`
 - 新增：`com.hmdp.service.reconcile.ReconciliationTaskService` 及其实现和定时任务
 - 聊天：`ChatController`、`ChatWsController`、`ws/*`、`config/WebsocketConfig.java`
@@ -13908,7 +13957,7 @@ D:\java-project\xaingmu\hmdp-plus\
 - 只有 `tb_voucher`、`tb_seckill_voucher`、`tb_voucher_order`，没有订阅、延迟提醒、Top 买家、订单路由、对账日志。
 - 秒杀链路的 Redis 只有 `seckill:stock:` 和 `seckill:order:`，`seckill.lua` 只做库存、去重、XADD。
 - `UserInfo.level` 是 `Boolean`，语义上只能表示“是不是会员”，不能表示 0~9 级。
-- 聊天已经是 STOMP，但整块代码还在单模块里，`javax.annotation`、`javax.websocket` 需要 Jakarta 化；`ChatMessageServiceImpl` 直接 import 了 `com.hmdp.ws.ChatException`，拆模块后会形成 service → web 的反向依赖。
+- 聊天已经是 STOMP，但整块代码还在单模块里，`javax.annotation`、`javax.websocket` 需要 Jakarta 化；`ChatMessageServiceImpl` 直接 import 了 `com.hmdp.exception.ChatException`，拆模块后会形成 service → web 的反向依赖。
 
 **改成**
 
@@ -13958,9 +14007,9 @@ show columns from tb_seckill_voucher like '%level%';
 
 **你的文件**
 
-- `src/main/java/com/hmdp/utils/RedisConstants.java`（或新建 `com.hmdp.common.constant.SeckillRedisKeys`）
-- 新增 `com.hmdp.common.enums.SubscribeStatus`
-- `src/main/java/com/hmdp/entity/SeckillVoucher.java`
+- `hm-dianping-common/src/main/java/com/hmdp/utils/RedisConstants.java`（或新建 `com.hmdp.constant.SeckillRedisKeys`）
+- 新增 `com.hmdp.enums.SubscribeStatus`
+- `hm-dianping-service/src/main/java/com/hmdp/entity/SeckillVoucher.java`
 - `src/main/resources/seckill.lua`
 
 **现在**
@@ -14028,9 +14077,9 @@ redis-cli TTL "seckill:subscribe:zset:{1}"
 
 **你的文件**
 
-- `src/main/java/com/hmdp/controller/VoucherController.java`
-- `src/main/java/com/hmdp/service/IVoucherService.java`
-- `src/main/java/com/hmdp/service/impl/VoucherServiceImpl.java`
+- `hm-dianping-web/src/main/java/com/hmdp/controller/VoucherController.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/IVoucherService.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherServiceImpl.java`
 - 新增 DTO：`VoucherSubscribeDto`、`VoucherSubscribeBatchDto`、`GetSubscribeStatusVo`
 
 **现在**
@@ -14151,9 +14200,9 @@ curl -X POST "http://localhost:8081/voucher/get/subscribe/status" \
 
 **你的文件**
 
-- `src/main/java/com/hmdp/service/impl/VoucherServiceImpl.java`（改库存）
-- `src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java`（取消订单、自动发券）
-- `src/main/java/com/hmdp/entity/SeckillVoucher.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherServiceImpl.java`（改库存）
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java`（取消订单、自动发券）
+- `hm-dianping-service/src/main/java/com/hmdp/entity/SeckillVoucher.java`
 - 新增 `SeckillVoucherFullModel`（券 + 秒杀信息 + shopId，或复用现有查询结果）
 
 **现在**
@@ -14408,7 +14457,7 @@ redis-cli --scan --pattern 'test-delay*'
 
 **你的文件**
 
-- `src/main/java/com/hmdp/service/impl/VoucherServiceImpl.java` 的 `addSeckillVoucher` / `sendDelayedVoucherReminder`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherServiceImpl.java` 的 `addSeckillVoucher` / `sendDelayedVoucherReminder`
 - 新增 `com.hmdp.service.delay.DelayedVoucherReminderMessage`
 - 新增 `com.hmdp.service.delay.ConsumerDelayedVoucherReminder`
 - `src/main/resources/application.yaml` 增加 `seckill.reminder.*`
@@ -14512,11 +14561,11 @@ seckill:
 
 **你的文件**
 
-- `src/main/java/com/hmdp/entity/UserInfo.java`
-- `src/main/java/com/hmdp/service/IUserInfoService.java`
-- `src/main/java/com/hmdp/service/impl/UserInfoServiceImpl.java`
-- `src/main/java/com/hmdp/controller/UserController.java`
-- `src/main/java/com/hmdp/service/impl/UserServiceImpl.java`（注册时维护等级集合）
+- `hm-dianping-service/src/main/java/com/hmdp/entity/UserInfo.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/IUserInfoService.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/UserInfoServiceImpl.java`
+- `hm-dianping-web/src/main/java/com/hmdp/controller/UserController.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/UserServiceImpl.java`（注册时维护等级集合）
 - SQL：`tb_user_info.level`
 
 **现在**
@@ -14610,7 +14659,7 @@ curl -X POST "http://localhost:8081/user/level/update?newLevel=2" -H "authorizat
 
 **你的文件**
 
-- `src/main/java/com/hmdp/mapper/VoucherOrderRouterMapper.java`（新增 Top 查询）
+- `hm-dianping-service/src/main/java/com/hmdp/mapper/VoucherOrderRouterMapper.java`（新增 Top 查询）
 - `SeckillVoucherConsumer.afterConsumeSuccess`（购买成功 +1）
 - `VoucherOrderServiceImpl.cancel`（取消 -1）
 - `ConsumerDelayedVoucherReminder`（读取最近 N 天）
@@ -14689,7 +14738,7 @@ redis-cli ZREVRANGE "seckill:shop:topbuyers:daily:{1}:20261205" 0 9 WITHSCORES
 
 **你的文件**
 
-- `src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java` 的 `seckillVoucher`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/VoucherOrderServiceImpl.java` 的 `seckillVoucher`
 - `src/main/resources/seckill.lua`
 - `SeckillVoucherFullModel`（新增/复用）
 
@@ -14785,7 +14834,7 @@ if tonumber(ARGV[5]) ~= 1 then return '{"code":10011}' end
 **你的文件**
 
 - 新增 `VoucherOrderRouter`、`VoucherReconcileLog`、`RollbackFailureLog` 三套 entity/mapper/service
-- `src/main/java/com/hmdp/entity/VoucherOrder.java` 增加 `reconciliationStatus`
+- `hm-dianping-service/src/main/java/com/hmdp/entity/VoucherOrder.java` 增加 `reconciliationStatus`
 - SQL 迁移脚本
 
 **现在**
@@ -14919,7 +14968,7 @@ show columns from tb_voucher_order like 'reconciliation_status';
 - `src/main/resources/seckill.lua`
 - 新增 `seckillVoucherRollBack.lua`
 - 新增 `SeckillVoucherOperate`、`SeckillVoucherRollBackOperate`、`RedisVoucherData`
-- `src/main/java/com/hmdp/utils/RedisConstants.java`（key 统一）
+- `hm-dianping-common/src/main/java/com/hmdp/utils/RedisConstants.java`（key 统一）
 
 **现在**
 
@@ -15252,23 +15301,23 @@ POST /voucher-order/reconciliation/task/all
 
 **你的文件**
 
-- `src/main/java/com/hmdp/controller/ChatController.java`
-- `src/main/java/com/hmdp/ws/ChatWsController.java`
-- `src/main/java/com/hmdp/ws/AuthHandshakeInterceptor.java`
-- `src/main/java/com/hmdp/ws/ChatHandshakeHandler.java`
-- `src/main/java/com/hmdp/ws/ChatConnectListener.java`
-- `src/main/java/com/hmdp/ws/OnlineUserRegistry.java`
-- `src/main/java/com/hmdp/ws/StompPrincipal.java`
-- `src/main/java/com/hmdp/ws/ChatException.java`
-- `src/main/java/com/hmdp/config/WebsocketConfig.java`
-- `src/main/java/com/hmdp/service/impl/ChatMessageServiceImpl.java`
-- `src/main/java/com/hmdp/mapper/ChatMessageMapper.java`
-- `src/main/java/com/hmdp/entity/ChatMessage.java`
-- `src/main/java/com/hmdp/dto/Chat*.java`
+- `hm-dianping-web/src/main/java/com/hmdp/controller/ChatController.java`
+- `hm-dianping-web/src/main/java/com/hmdp/ws/ChatWsController.java`
+- `hm-dianping-web/src/main/java/com/hmdp/ws/AuthHandshakeInterceptor.java`
+- `hm-dianping-web/src/main/java/com/hmdp/ws/ChatHandshakeHandler.java`
+- `hm-dianping-web/src/main/java/com/hmdp/ws/ChatConnectListener.java`
+- `hm-dianping-web/src/main/java/com/hmdp/ws/OnlineUserRegistry.java`
+- `hm-dianping-web/src/main/java/com/hmdp/ws/StompPrincipal.java`
+- `hm-dianping-web/src/main/java/com/hmdp/ws/ChatException.java`
+- `hm-dianping-web/src/main/java/com/hmdp/config/WebsocketConfig.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/ChatMessageServiceImpl.java`
+- `hm-dianping-service/src/main/java/com/hmdp/mapper/ChatMessageMapper.java`
+- `hm-dianping-service/src/main/java/com/hmdp/entity/ChatMessage.java`
+- `hm-dianping-common/src/main/java/com/hmdp/dto/Chat*.java`
 
 **现在**
 
-- 全部在单模块；`ChatMessageServiceImpl` import `com.hmdp.ws.ChatException`，拆模块后会形成 service → web 的反向依赖。
+- 全部在单模块；`ChatMessageServiceImpl` import `com.hmdp.exception.ChatException`，拆模块后会形成 service → web 的反向依赖。
 - `WebsocketConfig`、`AuthHandshakeInterceptor` 等使用 `javax.annotation.Resource`；`GetHttpSessionConfig` 使用 `javax.websocket`，而且它没有被任何地方引用（STOMP 方案不需要它）。
 - `WebsocketConfig` 的 `@EnableWebSocketMessageBroker`、`SimpMessagingTemplate`、`@MessageMapping` 在 Boot3 下 API 不变，但依赖和 import 要换 Jakarta。
 
@@ -15279,7 +15328,7 @@ POST /voucher-order/reconciliation/task/all
 | 类 | 放哪 |
 |---|---|
 | `ChatMessage`、`ChatMessageMapper`、`IChatMessageService`、`ChatMessageServiceImpl` | `hm-dianping-service` |
-| `ChatException` | `hm-dianping-common`（`com.hmdp.common.exception`） |
+| `ChatException` | `hm-dianping-common`（`com.hmdp.exception`） |
 | `ChatFriendDTO`、`ChatMessageDTO`、`ChatSendDTO`、`ChatUnreadDTO` | `hm-dianping-common` |
 | `ChatController`、`ChatWsController`、`ws/*`、`WebsocketConfig` | `hm-dianping-web` |
 
@@ -15348,11 +15397,11 @@ rg "javax\.(annotation|websocket|servlet|validation)" src/main/java/com/hmdp
 
 **你的文件**
 
-- `src/main/java/com/hmdp/ws/AuthHandshakeInterceptor.java`
-- `src/main/java/com/hmdp/ws/ChatHandshakeHandler.java`
-- `src/main/java/com/hmdp/ws/ChatConnectListener.java`
-- `src/main/java/com/hmdp/ws/OnlineUserRegistry.java`
-- `src/main/java/com/hmdp/config/WebsocketConfig.java`
+- `hm-dianping-web/src/main/java/com/hmdp/ws/AuthHandshakeInterceptor.java`
+- `hm-dianping-web/src/main/java/com/hmdp/ws/ChatHandshakeHandler.java`
+- `hm-dianping-web/src/main/java/com/hmdp/ws/ChatConnectListener.java`
+- `hm-dianping-web/src/main/java/com/hmdp/ws/OnlineUserRegistry.java`
+- `hm-dianping-web/src/main/java/com/hmdp/config/WebsocketConfig.java`
 
 **现在**
 
@@ -15412,10 +15461,10 @@ return new StompPrincipal(String.valueOf(userId));
 
 **你的文件**
 
-- `src/main/java/com/hmdp/service/impl/ChatMessageServiceImpl.java`
-- `src/main/java/com/hmdp/controller/ChatController.java`
-- `src/main/java/com/hmdp/mapper/FollowMapper.java`
-- `src/main/java/com/hmdp/mapper/ChatMessageMapper.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/ChatMessageServiceImpl.java`
+- `hm-dianping-web/src/main/java/com/hmdp/controller/ChatController.java`
+- `hm-dianping-service/src/main/java/com/hmdp/mapper/FollowMapper.java`
+- `hm-dianping-service/src/main/java/com/hmdp/mapper/ChatMessageMapper.java`
 
 **现在**
 
@@ -15501,10 +15550,10 @@ GET /chat/history?friendId=2&size=20
 
 **你的文件**
 
-- `src/main/java/com/hmdp/service/impl/ChatMessageServiceImpl.java`
-- `src/main/java/com/hmdp/mapper/ChatMessageMapper.java`
-- `src/main/java/com/hmdp/ws/ChatWsController.java`
-- `src/main/java/com/hmdp/controller/ChatController.java`
+- `hm-dianping-service/src/main/java/com/hmdp/service/impl/ChatMessageServiceImpl.java`
+- `hm-dianping-service/src/main/java/com/hmdp/mapper/ChatMessageMapper.java`
+- `hm-dianping-web/src/main/java/com/hmdp/ws/ChatWsController.java`
+- `hm-dianping-web/src/main/java/com/hmdp/controller/ChatController.java`
 
 **现在**
 
@@ -15647,8 +15696,8 @@ GET /chat/history?friendId=2&size=20
 
 **你的文件**
 
-- 现有：`src/test/java/com/hmdp/HmDianPingApplicationTests.java`、`src/test/java/com/hmdp/service/impl/ShopServiceImplTest.java`、`src/test/java/com/hmdp/utils/RedisIdWorkerTest.java`、`src/test/java/com/hmdp/ws/OnlineUserRegistryTest.java`
-- 新增：`src/test/java/com/hmdp/**` 下的单元测试、`*IT.java` 集成测试
+- 现有：`hm-dianping-web/src/test/java/com/hmdp/HmDianPingApplicationTests.java`、`hm-dianping-web/src/test/java/com/hmdp/service/impl/ShopServiceImplTest.java`、`hm-dianping-web/src/test/java/com/hmdp/utils/RedisIdWorkerTest.java`、`hm-dianping-web/src/test/java/com/hmdp/ws/OnlineUserRegistryTest.java`
+- 新增：`hm-dianping-web/src/test/java/com/hmdp/**` 下的单元测试、`*IT.java` 集成测试
 - 新增：`scripts/smoke.ps1`、`scripts/stomp-smoke.mjs`、`scripts/seckill-load.ps1`
 - 新增：`src/test/resources/application-test.yml`、`docker-compose.test.yml`
 
@@ -15718,12 +15767,12 @@ find src/test -name "*Test.java" -o -name "*IT.java"   # bash
 
 **你的文件**
 
-- 新增 `src/test/java/com/hmdp/common/SubscribeStatusTest.java`
-- 新增 `src/test/java/com/hmdp/service/delay/ReminderDelayCalculatorTest.java`
-- 新增 `src/test/java/com/hmdp/service/seckill/LevelRuleTest.java`
-- 新增 `src/test/java/com/hmdp/service/reconcile/ReconcileDecisionTest.java`
-- 新增 `src/test/java/com/hmdp/service/chat/ChatValidationTest.java`
-- 保留并扩展 `src/test/java/com/hmdp/ws/OnlineUserRegistryTest.java`
+- 新增 `hm-dianping-web/src/test/java/com/hmdp/common/SubscribeStatusTest.java`
+- 新增 `hm-dianping-web/src/test/java/com/hmdp/service/delay/ReminderDelayCalculatorTest.java`
+- 新增 `hm-dianping-web/src/test/java/com/hmdp/service/seckill/LevelRuleTest.java`
+- 新增 `hm-dianping-web/src/test/java/com/hmdp/service/reconcile/ReconcileDecisionTest.java`
+- 新增 `hm-dianping-web/src/test/java/com/hmdp/service/chat/ChatValidationTest.java`
+- 保留并扩展 `hm-dianping-web/src/test/java/com/hmdp/ws/OnlineUserRegistryTest.java`
 
 **现在**
 
@@ -15834,7 +15883,7 @@ mvn -q -Dtest=SubscribeStatusTest,ReminderDelayCalculatorTest,LevelRuleTest,Reco
 
 **你的文件**
 
-- 新增 `src/test/java/com/hmdp/it/*IT.java`
+- 新增 `hm-dianping-web/src/test/java/com/hmdp/it/*IT.java`
 - 新增 `src/test/resources/application-test.yml`
 - 新增 `docker-compose.test.yml`
 - `pom.xml` 增加 Testcontainers（可选）或依赖本地 Docker
@@ -16214,8 +16263,8 @@ pwsh -File scripts/smoke.ps1
 
 **你的文件**
 
-- `src/main/java/com/hmdp/ws/*`、`config/WebsocketConfig.java`
-- `src/test/java/com/hmdp/ws/OnlineUserRegistryTest.java`
+- `hm-dianping-web/src/main/java/com/hmdp/ws/*`、`config/WebsocketConfig.java`
+- `hm-dianping-web/src/test/java/com/hmdp/ws/OnlineUserRegistryTest.java`
 - 新增 `scripts/stomp-smoke.mjs`
 
 **现在**
@@ -16910,7 +16959,7 @@ DB 挂：
 
 | 你现在的文件 | 升级后放哪 | plus 参考 |
 |---|---|---|
-| `src/main/java/com/hmdp/HmDianPingApplication.java` | `hm-dianping-web` | `org.javaup.HmDianPingApplication` |
+| `hm-dianping-web/src/main/java/com/hmdp/HmDianPingApplication.java` | `hm-dianping-web` | `org.javaup.HmDianPingApplication` |
 | `config/MvcConfig` | `hm-dianping-web` | `org.javaup.config.MvcConfig` |
 | `config/MybatisConfig` | `hm-dianping-web` | `HmdpCommonAutoConfig` |
 | `config/RedissonConfig` | `hm-dianping-framework` | `RedissonCommonAutoConfiguration` |
