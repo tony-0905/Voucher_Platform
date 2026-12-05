@@ -1,5 +1,10 @@
 server:
   port: 8081
+
+hmdp:
+  redis:
+    prefix: hmdp
+
 spring:
   application:
     name: hmdp
