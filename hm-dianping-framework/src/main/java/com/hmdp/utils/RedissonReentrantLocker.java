@@ -13,16 +13,18 @@ public class RedissonReentrantLocker implements ServiceLocker {
         this.redissonClient = redissonClient;
     }
 
+
     @Override
     public RLock getLock(String lockKey) {
         return redissonClient.getLock(lockKey);
     }
 
+
     @Override
     public boolean tryLock(String lockKey, long waitTime, TimeUnit unit) {
         try {
-            return getLock(lockKey).tryLock(waitTime, unit);
-        } catch (InterruptedException e) {
+            return getLock(lockKey).tryLock(waitTime,unit);
+        }catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
         }
@@ -30,9 +32,9 @@ public class RedissonReentrantLocker implements ServiceLocker {
 
     @Override
     public boolean tryLock(String lockKey, long waitTime, long leaseTime, TimeUnit unit) {
-        try {
-            return getLock(lockKey).tryLock(waitTime, leaseTime, unit);
-        } catch (InterruptedException e) {
+        try{
+            return getLock(lockKey).tryLock(waitTime,leaseTime,unit);
+        }catch (InterruptedException e){
             Thread.currentThread().interrupt();
             return false;
         }
@@ -40,8 +42,8 @@ public class RedissonReentrantLocker implements ServiceLocker {
 
     @Override
     public void unlock(String lockKey) {
-        RLock lock = getLock(lockKey);
-        if (lock.isHeldByCurrentThread()) {
+        RLock lock = redissonClient.getLock(lockKey);
+        if(lock.isHeldByCurrentThread()){
             lock.unlock();
         }
     }
