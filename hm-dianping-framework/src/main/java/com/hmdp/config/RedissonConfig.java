@@ -6,16 +6,21 @@ import org.redisson.api.RedissonClient;
 import org.redisson.config.Config;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-
+import org.springframework.boot.autoconfigure.data.redis.RedisProperties;
 @Configuration
 public class RedissonConfig {
 
-    @Bean
-    public RedissonClient redissonClient(){
+    @Bean(destroyMethod = "shutdown")
+    public RedissonClient redissonClient(RedisProperties redisProperties){
         Config config = new Config();
 
-        config.useSingleServer().setAddress("redis://192.168.100.101:6379");
+        config.useSingleServer().setAddress("redis://" +redisProperties.getHost()+
+                ":" + redisProperties.getPort())
+                .setDatabase(redisProperties.getDatabase())
 
+                .setConnectTimeout(2000)
+                .setTimeout(3000);
+        config.setLockWatchdogTimeout(30_000);
 
         return Redisson.create(config);
 
