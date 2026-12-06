@@ -3,9 +3,10 @@ local voucherId = ARGV[1]
 local userId = ARGV[2]
 local orderId = ARGV[3]
 
--- 2.数据key
-local stockKey = 'seckill:stock:' .. voucherId
-local orderKey = 'seckill:order:' .. voucherId
+-- 2.数据 key 由 Java 传入，Lua 不再拼接 key
+local stockKey = KEYS[1]
+local orderKey = KEYS[2]
+local streamKey = KEYS[3]
 
 -- 3.脚本业务
 -- 3.1.获取库存
@@ -30,6 +31,6 @@ redis.call('incrby', stockKey, -1)
 redis.call('sadd', orderKey, userId)
 
 -- 3.6.发送消息到队列
-redis.call('xadd', 'stream.orders', '*', 'userId', userId, 'voucherId', voucherId, 'id', orderId)
+redis.call('xadd', streamKey, '*', 'userId', userId, 'voucherId', voucherId, 'id', orderId)
 
 return 0

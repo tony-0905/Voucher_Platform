@@ -1,10 +1,12 @@
 package com.hmdp.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
+import com.hmdp.constant.RedisKeyManage;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.SeckillVoucher;
 import com.hmdp.entity.VoucherOrder;
 import com.hmdp.mapper.VoucherOrderMapper;
+import com.hmdp.redis.RedisKeyBuild;
 import com.hmdp.service.ISeckillVoucherService;
 import com.hmdp.service.IVoucherOrderService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -72,9 +74,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     // 设计意图：把"校验+扣库存"（快，Redis）与"落库建单"（慢，MySQL）解耦，
     // 请求线程秒回、DB 压力由异步消费者摊平，兼顾性能和不丢单。
     //
-    // 已知小坑（暂未修）：
-    //   1. handlerPendingList() 里 XACK 的流名写成了 "s1"（应为 "stream.orders"），
-    //      XACK 对不存在的流静默返回 0，孤儿消息永远确认不掉、一直躺在 PEL；
+    // 已知小坑：
+    //   1. handlerPendingList() 的 XACK 流名已统一为 SECKILL_STREAM；
     //   2. handlerPendingList() 直接调 createVoucherOrder，没走 Redisson 锁，
     //      高并发极端情况下存在重复建单的窗口（靠 DB 查重兜底）。
     //──────────────────────────────────────────────────────────────
@@ -140,7 +141,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
         @Override
         public void run() {
-            String queueName = "stream.orders";
+            String queueName = RedisKeyManage.SECKILL_STREAM.getKey();
             while (true){
                 //获取消息队列中的订单信息
                 try {
@@ -182,7 +183,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     List<MapRecord<String, Object, Object>> list = redis.opsForStream().read(
                             Consumer.from("g1", "c1"),
                             StreamReadOptions.empty().count(1),
-                            StreamOffset.create("stream.orders", ReadOffset.from("0"))
+                            StreamOffset.create(RedisKeyManage.SECKILL_STREAM.getKey(), ReadOffset.from("0"))
                     );
                     // 2.判断订单信息是否为空
                     if (list == null || list.isEmpty()) {
@@ -196,7 +197,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     // 3.创建订单
                     createVoucherOrder(voucherOrder);
                     // 4.确认消息 XACK
-                    redis.opsForStream().acknowledge("s1", "g1", record.getId());
+                    redis.opsForStream().acknowledge(RedisKeyManage.SECKILL_STREAM.getKey(), "g1", record.getId());
                 } catch (Exception e) {
                     log.error("处理pending-list订单异常", e);
                     try{
@@ -243,9 +244,13 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         long orderId = redisIdWorker.nextId("order");
         //获取代理对象，触发事务
         proxy = (IVoucherOrderService)AopContext.currentProxy();
-        //1.lua脚本改造
+        //1.lua脚本改造：完整 key 由 Java 传入，Lua 只消费 KEYS
+        String stockKey = RedisKeyBuild.rawKey(RedisKeyManage.SECKILL_STOCK, voucherId);
+        String orderKey = RedisKeyBuild.rawKey(RedisKeyManage.SECKILL_ORDER, voucherId);
+        // Stream key 暂时保持裸名，避免迁移已有消息和 consumer group
+        String streamKey = RedisKeyManage.SECKILL_STREAM.getKey();
         Long result = redis.execute(
-                SECKILL_SCRIP, Collections.emptyList(),
+                SECKILL_SCRIP, List.of(stockKey, orderKey, streamKey),
                 voucherId.toString(),
                 userId.toString(),
                 String.valueOf(orderId)

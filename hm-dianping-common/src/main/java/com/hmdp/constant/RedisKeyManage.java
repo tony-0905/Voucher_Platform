@@ -13,6 +13,7 @@ public enum RedisKeyManage {
     LOCK_SHOP("lock:shop:%s", "商铺缓存重建锁"),
     SECKILL_STOCK("seckill:stock:%s", "秒杀库存"),
     SECKILL_ORDER("seckill:order:%s", "秒杀下单用户集合"),
+    SECKILL_STREAM("stream.orders", "秒杀订单消息流"),
     BLOG_LIKED("blog:liked:%s", "博客点赞"),
     FEED("feed:%s", "关注推送"),
     SHOP_GEO("shop:geo:%s", "商铺地理坐标"),
