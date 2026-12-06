@@ -5,6 +5,8 @@ import com.hmdp.constant.RedisKeyManage;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.SeckillVoucher;
 import com.hmdp.entity.VoucherOrder;
+import com.hmdp.lock.DistributedLockConstants;
+import com.hmdp.lock.ServiceLockTool;
 import com.hmdp.mapper.VoucherOrderMapper;
 import com.hmdp.redis.RedisKeyBuild;
 import com.hmdp.service.ISeckillVoucherService;
@@ -136,6 +138,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     }
 
     private IVoucherOrderService proxy;
+    @Resource
+    private ServiceLockTool serviceLockTool;
 
     private class VoucherOrderHandler implements Runnable{
 
@@ -216,24 +220,15 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         //处理订单的函数
         //使用Redisson的锁
         Long userId = voucherOrder.getUserId();
+        Long voucherId = voucherOrder.getVoucherId();
 
 
-        RLock lock = redissonClient.getLock("lock:order:" + userId);//指定锁名称
-
-        boolean isLock = lock.tryLock();//无参，失败不等待
-        if(!isLock){
-            //获取锁失败
-            log.error("不允许重复下单");
-            return;
-        }
-        try {
-
-            proxy.createVoucherOrder(voucherOrder);
-        }finally {
-            //释放锁
-            lock.unlock();
-
-        }
+        serviceLockTool.execute(
+                () -> proxy.createVoucherOrder(voucherOrder),
+                DistributedLockConstants.CREATE_VOUCHER_ORDER,
+                new String[]{String.valueOf(userId), String.valueOf(voucherId)},
+                1
+        );
     }
 
     @Override

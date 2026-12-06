@@ -1,4 +1,6 @@
-package com.hmdp.utils;
+package com.hmdp.lock;
+
+
 
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;

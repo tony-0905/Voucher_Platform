@@ -1,4 +1,4 @@
-package com.hmdp.utils;
+package com.hmdp.lock;
 
 public enum LockType {
     Reentrant,  // 可重入，最常用
