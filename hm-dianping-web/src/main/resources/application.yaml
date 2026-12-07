@@ -4,7 +4,16 @@ server:
 hmdp:
   redis:
     prefix: hmdp
-
+  bloom:
+    filters:
+      shop:
+        name: shop-id-bloom
+        expected-insertions: 50000
+        false-probability: 0.01
+      voucher:
+        name: voucher-id-bloom
+        expected-insertions: 100000
+        false-probability: 0.01
 spring:
   application:
     name: hmdp
