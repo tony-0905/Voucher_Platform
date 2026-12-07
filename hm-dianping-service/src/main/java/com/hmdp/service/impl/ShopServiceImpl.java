@@ -1,8 +1,8 @@
 package com.hmdp.service.impl;
 
-import cn.hutool.core.util.BooleanUtil;
+
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.json.JSONUtil;
+
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.hmdp.bloom.BloomFilterHandler;
 import com.hmdp.constant.CacheTtl;
@@ -21,7 +21,7 @@ import com.hmdp.utils.SystemConstants;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResult;
 import org.springframework.data.geo.GeoResults;
-import org.springframework.data.redis.connection.ReactiveGeoCommands;
+
 import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.domain.geo.GeoReference;
@@ -30,15 +30,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.annotation.Resource;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
 
 /**
  * <p>
  * 服务实现类
  * </p>
  *
- * @author 虎哥
- * @since 2021-12-22
+ * @author 阿龙
+ * @since 2026-12-7
  */
 @Service
 public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IShopService {

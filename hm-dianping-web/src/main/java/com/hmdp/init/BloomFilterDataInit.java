@@ -1,4 +1,4 @@
-package com.hmdp;
+package com.hmdp.init;
 
 import com.hmdp.entity.Shop;
 import com.hmdp.bloom.BloomFilterHandler;
@@ -6,15 +6,12 @@ import com.hmdp.service.IShopService;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.ApplicationArguments;
-import org.springframework.boot.ApplicationRunner;
-import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
 
 @Slf4j
-@Order(1)@Component
+@Component
 public class BloomFilterDataInit {
 
     private final IShopService shopService;
@@ -26,8 +23,8 @@ public class BloomFilterDataInit {
         this.shopBloomFilter = shopBloomFilter;
     }
 
-    @PostConstruct                    // ← 只改这里
-    public void init() {              // ← 方法名随便
+    @PostConstruct
+    public void init() {
         long count = shopBloomFilter.count();
         if (count > 0) {
             log.info("商铺布隆过滤器已有数据，跳过初始化，当前元素数约 {}", count);
