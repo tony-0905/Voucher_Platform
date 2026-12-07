@@ -4,6 +4,7 @@ import cn.hutool.core.util.BooleanUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.hmdp.bloom.BloomFilterHandler;
 import com.hmdp.constant.CacheTtl;
 import com.hmdp.constant.RedisKeyManage;
 import com.hmdp.dto.Result;
@@ -45,6 +46,8 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     private StringRedisTemplate redis;
     @Resource
     private RedisCache redisCache;
+    @Resource(name = "shopBloomFilter")
+    private BloomFilterHandler shopBloomFilter;
 
     @Override
     public Result queryGetByid(Long id) {
@@ -54,6 +57,10 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         Shop shop = redisCache.get(cacheKey, Shop.class);
         if (shop != null) {
             return Result.ok(shop);
+        }
+
+        if(!shopBloomFilter.contains(String.valueOf(id))){
+            return Result.fail(BaseCode.SHOP_NOT_EXIST);
         }
 
         // 2. 再查空值缓存，防止缓存穿透
@@ -152,5 +159,15 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
 
         return Result.ok(shops);
+    }
+
+    @Override
+    public Result saveShop(Shop shop) {
+        if(!save(shop)){
+            return Result.fail("新增店铺失败");
+        }
+
+        shopBloomFilter.add(String.valueOf(shop.getId()));
+        return Result.ok(shop.getId());
     }
 }
