@@ -17,7 +17,6 @@ public class RedissonConfig {
         config.useSingleServer().setAddress("redis://" +redisProperties.getHost()+
                 ":" + redisProperties.getPort())
                 .setDatabase(redisProperties.getDatabase())
-
                 .setConnectTimeout(2000)
                 .setTimeout(3000);
         config.setLockWatchdogTimeout(30_000);

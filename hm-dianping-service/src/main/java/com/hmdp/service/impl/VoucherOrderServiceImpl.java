@@ -3,7 +3,7 @@ package com.hmdp.service.impl;
 import cn.hutool.core.bean.BeanUtil;
 import com.hmdp.constant.RedisKeyManage;
 import com.hmdp.dto.Result;
-import com.hmdp.entity.SeckillVoucher;
+
 import com.hmdp.entity.VoucherOrder;
 import com.hmdp.lock.DistributedLockConstants;
 import com.hmdp.lock.ServiceLockTool;
@@ -13,12 +13,11 @@ import com.hmdp.service.ISeckillVoucherService;
 import com.hmdp.service.IVoucherOrderService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.utils.RedisIdWorker;
-import com.hmdp.utils.SimpleRedisLock;
+
 import com.hmdp.utils.UserHolder;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
-import org.redisson.Redisson;
-import org.redisson.api.RLock;
-import org.redisson.api.RedissonClient;
+
 import org.springframework.aop.framework.AopContext;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
@@ -31,9 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import java.time.Duration;
-import java.time.LocalDateTime;
-import java.util.Collection;
-import java.util.Collections;
+
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.*;
@@ -89,8 +86,9 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Autowired
     private StringRedisTemplate redis;
 
-    @Resource
-    private RedissonClient redissonClient;
+    private volatile boolean running = true;
+
+
 
     private static final DefaultRedisScript<Long> SECKILL_SCRIP;
     static {
@@ -102,7 +100,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     //创建阻塞队列
 //    private BlockingQueue<VoucherOrder> orderTasks = new ArrayBlockingQueue<>(1024 * 1024);
 
-    private static final ExecutorService seckill_order_executorservice = Executors.newSingleThreadExecutor();
+    private final ExecutorService seckill_order_executorservice =
+            Executors.newSingleThreadExecutor();
 
 
     /*
@@ -146,7 +145,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         @Override
         public void run() {
             String queueName = RedisKeyManage.SECKILL_STREAM.getKey();
-            while (true){
+            while (running){
                 //获取消息队列中的订单信息
                 try {
                     //判断获取消息是否成功-xread gruop g1 c1(消费者) count 1 block 2000 streams.orders >
@@ -173,6 +172,9 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
                     
                 } catch (Exception e) {
+                    if(!running){
+                        break;
+                    }
                     log.error("处理订单异常",e);
                     handlerPendingList();
                 }
@@ -181,7 +183,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         }
 
         private void handlerPendingList() {
-            while (true) {
+            while (running) {
                 try {
                     // 1.获取pending-list中的订单信息 XREADGROUP GROUP g1 c1 COUNT 1 BLOCK 2000 STREAMS s1 0
                     List<MapRecord<String, Object, Object>> list = redis.opsForStream().read(
@@ -198,16 +200,28 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     MapRecord<String, Object, Object> record = list.get(0);
                     Map<Object, Object> value = record.getValue();
                     VoucherOrder voucherOrder = BeanUtil.fillBeanWithMap(value, new VoucherOrder(), true);
-                    // 3.创建订单
-                    createVoucherOrder(voucherOrder);
+
+                    // 3.创建订单：必须走代理，@Transactional 才生效；同时加锁
+                    Long userId = voucherOrder.getUserId();
+                    serviceLockTool.execute(
+                            () -> proxy.createVoucherOrder(voucherOrder),
+                            DistributedLockConstants.CREATE_VOUCHER_ORDER,
+                            new String[]{String.valueOf(userId)},
+                            1
+                    );
+
                     // 4.确认消息 XACK
                     redis.opsForStream().acknowledge(RedisKeyManage.SECKILL_STREAM.getKey(), "g1", record.getId());
                 } catch (Exception e) {
+                    if (!running) {
+                        break;
+                    }
                     log.error("处理pending-list订单异常", e);
-                    try{
+                    try {
                         Thread.sleep(20);
-                    }catch(Exception ee){
-                        ee.printStackTrace();
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
                     }
                 }
             }
@@ -217,18 +231,20 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
 
     public void handleVoucherOrder(VoucherOrder voucherOrder) {
-        //处理订单的函数
-        //使用Redisson的锁
+        // 同一用户下单串行化
         Long userId = voucherOrder.getUserId();
-        Long voucherId = voucherOrder.getVoucherId();
-
 
         serviceLockTool.execute(
                 () -> proxy.createVoucherOrder(voucherOrder),
                 DistributedLockConstants.CREATE_VOUCHER_ORDER,
-                new String[]{String.valueOf(userId), String.valueOf(voucherId)},
+                new String[]{String.valueOf(userId)},
                 1
         );
+    }
+    @PreDestroy
+    public void destroy() {
+        running = false;
+        seckill_order_executorservice.shutdownNow();
     }
 
     @Override
