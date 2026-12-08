@@ -4,26 +4,36 @@ import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.bean.copier.CopyOptions;
 import cn.hutool.core.lang.UUID;
 import cn.hutool.core.util.RandomUtil;
+import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.dto.LoginFormDTO;
 import com.hmdp.dto.Result;
 import com.hmdp.dto.UserDTO;
 import com.hmdp.entity.User;
+import com.hmdp.entity.UserInfo;
+import com.hmdp.entity.UserPhone;
+import com.hmdp.id.SnowflakeIdGenerator;
 import com.hmdp.mapper.UserMapper;
+import com.hmdp.service.IUserInfoService;
+import com.hmdp.service.IUserPhoneService;
 import com.hmdp.service.IUserService;
 import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.RegexUtils;
 import com.hmdp.utils.UserHolder;
+import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 
+import org.springframework.aop.framework.AopContext;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.BitFieldSubCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.Phaser;
 import java.util.concurrent.TimeUnit;
 
 import static com.hmdp.utils.RedisConstants.USER_SIGN_KEY;
@@ -43,7 +53,16 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
     @Autowired
     private StringRedisTemplate redis;
 
-    private String login_key;
+
+
+    @Resource
+    private IUserPhoneService userPhoneService;
+
+    @Resource
+    private IUserInfoService userInfoService;
+
+    @Resource
+    private SnowflakeIdGenerator snowflakeIdGenerator;
 
 
 
@@ -91,12 +110,18 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
         //4.符合返回结果,根据手机号查询用户
 
-        User user = query().eq("phone", loginForm.getPhone()).one();
-        //5.判断手机号是否存在
-        if(user == null){
-            //6.不存在，创建用户并保存
-            user = createNewUser(loginForm.getPhone());
+        UserPhone userPhone =  userPhoneService.lambdaQuery().eq(
+                UserPhone::getPhone,phone
+        ).one();
 
+        User user;
+        if(userPhone == null){
+            user = ((IUserService) AopContext.currentProxy()).createNewUser(phone);
+        }else {
+            user = getById(userPhone.getUserId());
+        }
+        if(user == null){
+            return Result.fail("用户不存在");
         }
 
         //7.保存用户信息得到session
@@ -109,10 +134,11 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         Map<String, Object> usermap = BeanUtil.beanToMap(userDTO,new HashMap<>(),
                 CopyOptions.create().setIgnoreCase(true).setFieldValueEditor((fieldName,fieldValue)->
                         fieldValue.toString()));
-        login_key = RedisConstants.LOGIN_USER_KEY+token;
-        redis.opsForHash().putAll(login_key,usermap);
+
+        String loginKey = RedisConstants.LOGIN_USER_KEY + token;
+        redis.opsForHash().putAll(loginKey, usermap);
 //        7.4设置有效期-30分钟
-        redis.expire(RedisConstants.LOGIN_USER_KEY+token,RedisConstants.LOGIN_USER_TTL,TimeUnit.MINUTES);
+        redis.expire(loginKey, RedisConstants.LOGIN_USER_TTL, TimeUnit.MINUTES);
         //8.返回token
 
         return Result.ok(token);
@@ -133,16 +159,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         // 5.写入Redis SETBIT key offset 1
         redis.opsForValue().setBit(key,
                 dayOfMonth - 1, true);
-        return Result.ok();
-    }
-
-    @Override
-    public Result logout() {
-        if(login_key==null || login_key.isEmpty()){
-            return Result.fail("你还未登录，请先登录喵~");
-        }
-        redis.delete(login_key);
-
         return Result.ok();
     }
 
@@ -188,13 +204,39 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         return Result.ok(count);
     }
 
-    private User createNewUser(String phone) {
+    @Override
+    @Transactional
+    public User createNewUser(String phone) {
+        Long userId = snowflakeIdGenerator.nextId();
+
         User user = new User();
         user.setPhone(phone);
-        user.setNickName(USER_NICK_NAME_PREFIX+RandomUtil.randomString(10));
-
-        //保存用户
+        user.setId(userId);
+        user.setNickName(USER_NICK_NAME_PREFIX + RandomUtil.randomString(10));
         save(user);
+
+        UserInfo info = new UserInfo();
+        info.setId(snowflakeIdGenerator.nextId());
+        info.setUserId(userId);
+        info.setLevel(1);
+        userInfoService.save(info);
+
+        UserPhone userPhone =  new UserPhone();
+        userPhone.setId(snowflakeIdGenerator.nextId());
+        userPhone.setUserId(userId);
+        userPhone.setPhone(phone);
+        userPhoneService.save(userPhone);
+
+
         return user;
+    }
+
+    @Override
+    public Result logout(String token) {
+        if(StrUtil.isBlank(token)){
+            return Result.fail("还未登录，牲口");
+        }
+        redis.delete(RedisConstants.LOGIN_USER_KEY+token);
+        return Result.ok();
     }
 }
