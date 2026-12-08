@@ -5,6 +5,9 @@ hmdp:
   id:
     worker-id: 1
     data-center-id: 1
+  order:
+    cancel-delay-seconds: 900
+
   redis:
     prefix: hmdp
   bloom:

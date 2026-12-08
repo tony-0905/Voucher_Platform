@@ -1,5 +1,6 @@
 package com.hmdp.id;
 
+import jakarta.annotation.Resource;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -125,4 +126,7 @@ class SnowflakeIdGeneratorTest {
         assertThrows(IllegalArgumentException.class, () -> new SnowflakeIdGenerator(0, -1));
         assertThrows(IllegalArgumentException.class, () -> new SnowflakeIdGenerator(0, 32));
     }
+
+
+
 }

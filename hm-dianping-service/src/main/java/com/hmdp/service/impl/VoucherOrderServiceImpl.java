@@ -1,7 +1,9 @@
 package com.hmdp.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
+import cn.hutool.json.JSONUtil;
 import com.hmdp.constant.RedisKeyManage;
+import com.hmdp.delay.OrderCancelMessage;
 import com.hmdp.dto.Result;
 
 import com.hmdp.entity.VoucherOrder;
@@ -19,8 +21,10 @@ import com.hmdp.utils.UserHolder;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 
+import org.redisson.api.RDelayedQueue;
 import org.springframework.aop.framework.AopContext;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.connection.stream.*;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -30,8 +34,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
 import java.time.Duration;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.*;
@@ -88,6 +96,11 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private StringRedisTemplate redis;
     @Resource
     private SnowflakeIdGenerator snowflakeIdGenerator;
+    @Resource(name = "orderCancelDelayedQueue")
+    private RDelayedQueue<String> orderCancelDelayedQueue;
+
+    @Value("${hmdp.order.cancel-delay-seconds:900}")
+    private long cancelDelaySeconds;
 
     private volatile boolean running = true;
 
@@ -244,6 +257,9 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 1
         );
     }
+
+
+
     @PreDestroy
     public void destroy() {
         running = false;
@@ -345,8 +361,85 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         }
 
 
-        save(voucherOrder);
+        if(!save(voucherOrder)){
+            log.error("保存订单失败,userId = {}，voucherId = {}",
+                    voucherOrder.getUserId(),voucherOrder.getVoucherId());
+            return;
+        }
+        scheduleCancel(voucherOrder);
     }
+
+    private void scheduleCancel(VoucherOrder order) {
+        Runnable send = () -> {
+            OrderCancelMessage message = new OrderCancelMessage(
+                    order.getId(), order.getUserId(), order.getVoucherId());
+            try {
+                orderCancelDelayedQueue.offer(
+                        JSONUtil.toJsonStr(message),
+                        cancelDelaySeconds,
+                        TimeUnit.SECONDS);
+                log.info("投递延迟取消消息 orderId={}, delay={}s",
+                        order.getId(), cancelDelaySeconds);
+            } catch (Exception e) {
+                log.error("投递延迟取消消息失败 orderId={}", order.getId(), e);
+            }
+        };
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            send.run();
+                        }
+                    });
+        } else {
+            send.run();
+        }
+    }
+
+    @Override
+    @Transactional
+    public void cancelIfUnpaid(Long orderId) {
+        VoucherOrder order = getById(orderId);
+        if (order == null || !Integer.valueOf(1).equals(order.getStatus())) {
+            log.info("订单无需取消 orderId={}, status={}",
+                    orderId, order == null ? "not found" : order.getStatus());
+            return;
+        }
+
+        boolean updated = update()
+                .eq("id", orderId)
+                .eq("status", 1)
+                .set("status", 4)
+                .set("update_time", LocalDateTime.now())
+                .update();
+        if (!updated) {
+            log.info("订单状态已被其他线程修改，跳过 orderId={}", orderId);
+            return;
+        }
+
+        seckillVoucherService.update()
+                .setSql("stock = stock + 1")
+                .eq("voucher_id", order.getVoucherId())
+                .update();
+
+        String stockKey = RedisKeyBuild.rawKey(
+                RedisKeyManage.SECKILL_STOCK, order.getVoucherId());
+        String orderKey = RedisKeyBuild.rawKey(
+                RedisKeyManage.SECKILL_ORDER, order.getVoucherId());
+
+        if (Boolean.TRUE.equals(redis.hasKey(stockKey))) {
+            redis.opsForValue().increment(stockKey);
+        } else {
+            log.warn("Redis 库存 key 不存在，跳过回补: {}", stockKey);
+        }
+        redis.opsForSet().remove(orderKey, String.valueOf(order.getUserId()));
+
+        log.info("订单取消成功 orderId={}, userId={}, voucherId={}",
+                orderId, order.getUserId(), order.getVoucherId());
+    }
+
 
 
     /*
