@@ -2,6 +2,9 @@ server:
   port: 8081
 
 hmdp:
+  id:
+    worker-id: 1
+    data-center-id: 1
   redis:
     prefix: hmdp
   bloom:

@@ -5,6 +5,7 @@ import com.hmdp.constant.RedisKeyManage;
 import com.hmdp.dto.Result;
 
 import com.hmdp.entity.VoucherOrder;
+import com.hmdp.id.SnowflakeIdGenerator;
 import com.hmdp.lock.DistributedLockConstants;
 import com.hmdp.lock.ServiceLockTool;
 import com.hmdp.mapper.VoucherOrderMapper;
@@ -85,6 +86,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private RedisIdWorker redisIdWorker;
     @Autowired
     private StringRedisTemplate redis;
+    @Resource
+    private SnowflakeIdGenerator snowflakeIdGenerator;
 
     private volatile boolean running = true;
 
@@ -252,7 +255,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         //获取用户
         Long userId = UserHolder.getUser().getId();
         //获取订单id
-        long orderId = redisIdWorker.nextId("order");
+        long orderId = snowflakeIdGenerator.nextId();
         //获取代理对象，触发事务
         proxy = (IVoucherOrderService)AopContext.currentProxy();
         //1.lua脚本改造：完整 key 由 Java 传入，Lua 只消费 KEYS
@@ -346,7 +349,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     }
 
 
-        /*@Override
+    /*
+    @Override
     public Result seckillVoucher(Long voucherId) throws InterruptedException {
         //1.查询优惠卷
         SeckillVoucher voucher = seckillVoucherService.getById(voucherId);
