@@ -1,0 +1,155 @@
+mode:
+  type: Standalone
+  repository:
+    type: MEMORY
+
+dataSources:
+  ds_0:
+    dataSourceClassName: com.zaxxer.hikari.HikariDataSource
+    driverClassName: com.mysql.cj.jdbc.Driver
+    jdbcUrl: jdbc:mysql://192.168.100.101:3306/hmdp_0?useUnicode=true&characterEncoding=UTF-8&rewriteBatchedStatements=true&allowMultiQueries=true&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: root
+    password: Atguigu.123
+    minimumIdle: 5
+    maximumPoolSize: 20
+    connectionTimeout: 20000
+    idleTimeout: 300000
+    maxLifetime: 1800000
+  ds_1:
+    dataSourceClassName: com.zaxxer.hikari.HikariDataSource
+    driverClassName: com.mysql.cj.jdbc.Driver
+    jdbcUrl: jdbc:mysql://192.168.100.101:3306/hmdp_1?useUnicode=true&characterEncoding=UTF-8&rewriteBatchedStatements=true&allowMultiQueries=true&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: root
+    password: Atguigu.123
+    minimumIdle: 5
+    maximumPoolSize: 20
+    connectionTimeout: 20000
+    idleTimeout: 300000
+    maxLifetime: 1800000
+
+rules:
+  - !SHARDING
+    tables:
+      tb_user:
+        actualDataNodes: ds_${0..1}.tb_user_${0..1}
+        databaseStrategy:
+          standard:
+            shardingColumn: id
+            shardingAlgorithmName: databaseUserMod
+        tableStrategy:
+          standard:
+            shardingColumn: id
+            shardingAlgorithmName: tableUserMod
+      tb_user_phone:
+        actualDataNodes: ds_${0..1}.tb_user_phone_${0..1}
+        databaseStrategy:
+          standard:
+            shardingColumn: phone
+            shardingAlgorithmName: databasePhoneHashMod
+        tableStrategy:
+          standard:
+            shardingColumn: phone
+            shardingAlgorithmName: tablePhoneHashMod
+      tb_user_info:
+        actualDataNodes: ds_${0..1}.tb_user_info_${0..1}
+        databaseStrategy:
+          standard:
+            shardingColumn: user_id
+            shardingAlgorithmName: databaseUserInfoMod
+        tableStrategy:
+          standard:
+            shardingColumn: user_id
+            shardingAlgorithmName: tableUserInfoMod
+      tb_voucher:
+        actualDataNodes: ds_${0..1}.tb_voucher_${0..1}
+        databaseStrategy:
+          standard:
+            shardingColumn: id
+            shardingAlgorithmName: databaseVoucherMod
+        tableStrategy:
+          standard:
+            shardingColumn: id
+            shardingAlgorithmName: tableVoucherMod
+      tb_seckill_voucher:
+        actualDataNodes: ds_${0..1}.tb_seckill_voucher_${0..1}
+        databaseStrategy:
+          standard:
+            shardingColumn: voucher_id
+            shardingAlgorithmName: databaseSeckillVoucherMod
+        tableStrategy:
+          standard:
+            shardingColumn: voucher_id
+            shardingAlgorithmName: tableSeckillVoucherMod
+      tb_voucher_order:
+        actualDataNodes: ds_${0..1}.tb_voucher_order_${0..1}
+        databaseStrategy:
+          standard:
+            shardingColumn: user_id
+            shardingAlgorithmName: databaseVoucherOrderMod
+        tableStrategy:
+          standard:
+            shardingColumn: voucher_id
+            shardingAlgorithmName: tableVoucherOrderMod
+
+    shardingAlgorithms:
+      databaseUserMod:
+        type: INLINE
+        props:
+          algorithm-expression: ds_${id % 2}
+      tableUserMod:
+        type: INLINE
+        props:
+          algorithm-expression: tb_user_${id.intdiv(2) % 2}
+      databasePhoneHashMod:
+        type: INLINE
+        props:
+          algorithm-expression: ds_${Math.abs(phone.hashCode()) % 2}
+      tablePhoneHashMod:
+        type: INLINE
+        props:
+          algorithm-expression: tb_user_phone_${Math.abs(phone.hashCode()).intdiv(2) % 2}
+      databaseUserInfoMod:
+        type: INLINE
+        props:
+          algorithm-expression: ds_${user_id % 2}
+      tableUserInfoMod:
+        type: INLINE
+        props:
+          algorithm-expression: tb_user_info_${user_id.intdiv(2) % 2}
+      databaseVoucherMod:
+        type: INLINE
+        props:
+          algorithm-expression: ds_${id % 2}
+      tableVoucherMod:
+        type: INLINE
+        props:
+          algorithm-expression: tb_voucher_${id.intdiv(2) % 2}
+      databaseSeckillVoucherMod:
+        type: INLINE
+        props:
+          algorithm-expression: ds_${voucher_id % 2}
+      tableSeckillVoucherMod:
+        type: INLINE
+        props:
+          algorithm-expression: tb_seckill_voucher_${voucher_id.intdiv(2) % 2}
+      databaseVoucherOrderMod:
+        type: INLINE
+        props:
+          algorithm-expression: ds_${user_id % 2}
+      tableVoucherOrderMod:
+        type: INLINE
+        props:
+          algorithm-expression: tb_voucher_order_${voucher_id % 2}
+
+  - !BROADCAST
+    tables:
+      - tb_blog
+      - tb_blog_comments
+      - tb_follow
+      - tb_shop
+      - tb_shop_type
+      - tb_sign
+      - tb_rollback_failure_log
+
+props:
+  sql-show: true
