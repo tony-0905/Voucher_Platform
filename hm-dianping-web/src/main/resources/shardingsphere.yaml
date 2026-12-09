@@ -90,6 +90,26 @@ rules:
           standard:
             shardingColumn: voucher_id
             shardingAlgorithmName: tableVoucherOrderMod
+      tb_voucher_order_router:
+        actualDataNodes: ds_${0..1}.tb_voucher_order_router_${0..1}
+        databaseStrategy:
+          standard:
+            shardingColumn: user_id
+            shardingAlgorithmName: databaseVoucherOrderMod
+        tableStrategy:
+          standard:
+            shardingColumn: order_id
+            shardingAlgorithmName: tableVoucherOrderRouterMod
+      tb_voucher_reconcile_log:
+        actualDataNodes: ds_${0..1}.tb_voucher_reconcile_log_${0..1}
+        databaseStrategy:
+          standard:
+            shardingColumn: user_id
+            shardingAlgorithmName: databaseVoucherOrderMod
+        tableStrategy:
+          standard:
+            shardingColumn: order_id
+            shardingAlgorithmName: tableVoucherReconcileLogMod
 
     shardingAlgorithms:
       databaseUserMod:
@@ -140,6 +160,14 @@ rules:
         type: INLINE
         props:
           algorithm-expression: tb_voucher_order_${voucher_id % 2}
+      tableVoucherOrderRouterMod:
+        type: INLINE
+        props:
+          algorithm-expression: tb_voucher_order_router_${order_id % 2}
+      tableVoucherReconcileLogMod:
+        type: INLINE
+        props:
+          algorithm-expression: tb_voucher_reconcile_log_${order_id % 2}
 
   - !BROADCAST
     tables:

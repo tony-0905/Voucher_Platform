@@ -15,6 +15,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.annotation.Resource;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import java.time.Duration;
 import java.util.List;
 
 /**
@@ -51,6 +55,8 @@ public class VoucherServiceImpl extends ServiceImpl<VoucherMapper, Voucher> impl
         // tb_voucher 是分片表，id 必须显式赋值
         voucher.setId(snowflakeIdGenerator.nextId());
         save(voucher);
+
+
 
         // 保存秒杀信息
         SeckillVoucher seckillVoucher = new SeckillVoucher();
