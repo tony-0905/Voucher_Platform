@@ -22,8 +22,8 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 
 import org.redisson.api.RDelayedQueue;
-import org.springframework.aop.framework.AopContext;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.connection.stream.*;
@@ -152,9 +152,19 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         seckill_order_executorservice.submit(new VoucherOrderHandler());
     }
 
-    private IVoucherOrderService proxy;
     @Resource
     private ServiceLockTool serviceLockTool;
+
+    @Resource
+    private ApplicationContext applicationContext;
+
+    /**
+     * 拿自身代理，保证 createVoucherOrder 的 @Transactional 生效。
+     * 不能缓存到实例字段：应用重启后消费者处理 pending 消息时字段可能为 null。
+     */
+    private IVoucherOrderService selfProxy() {
+        return applicationContext.getBean(IVoucherOrderService.class);
+    }
 
     private class VoucherOrderHandler implements Runnable{
 
@@ -220,7 +230,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     // 3.创建订单：必须走代理，@Transactional 才生效；同时加锁
                     Long userId = voucherOrder.getUserId();
                     serviceLockTool.execute(
-                            () -> proxy.createVoucherOrder(voucherOrder),
+                            () -> selfProxy().createVoucherOrder(voucherOrder),
                             DistributedLockConstants.CREATE_VOUCHER_ORDER,
                             new String[]{String.valueOf(userId)},
                             1
@@ -251,7 +261,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         Long userId = voucherOrder.getUserId();
 
         serviceLockTool.execute(
-                () -> proxy.createVoucherOrder(voucherOrder),
+                () -> selfProxy().createVoucherOrder(voucherOrder),
                 DistributedLockConstants.CREATE_VOUCHER_ORDER,
                 new String[]{String.valueOf(userId)},
                 1
@@ -272,8 +282,6 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         Long userId = UserHolder.getUser().getId();
         //获取订单id
         long orderId = snowflakeIdGenerator.nextId();
-        //获取代理对象，触发事务
-        proxy = (IVoucherOrderService)AopContext.currentProxy();
         //1.lua脚本改造：完整 key 由 Java 传入，Lua 只消费 KEYS
         String stockKey = RedisKeyBuild.rawKey(RedisKeyManage.SECKILL_STOCK, voucherId);
         String orderKey = RedisKeyBuild.rawKey(RedisKeyManage.SECKILL_ORDER, voucherId);

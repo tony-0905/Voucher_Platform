@@ -2,6 +2,7 @@ package com.hmdp.service.impl;
 
 
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONUtil;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.hmdp.bloom.BloomFilterHandler;
@@ -10,26 +11,42 @@ import com.hmdp.constant.RedisKeyManage;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.Shop;
 import com.hmdp.enums.BaseCode;
+import com.hmdp.id.SnowflakeIdGenerator;
+import com.hmdp.lock.DistributedLockConstants;
+import com.hmdp.lock.LockType;
+import com.hmdp.lock.ServiceLockTool;
 import com.hmdp.mapper.ShopMapper;
 import com.hmdp.redis.RedisCache;
 import com.hmdp.redis.RedisKeyBuild;
 import com.hmdp.service.IShopService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.utils.RedisConstants;
+import com.hmdp.utils.RedisData;
 import com.hmdp.utils.SystemConstants;
 
+import lombok.extern.slf4j.Slf4j;
+import org.redisson.api.RLock;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResult;
 import org.springframework.data.geo.GeoResults;
 
+import org.springframework.data.geo.Point;
 import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.domain.geo.GeoReference;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import jakarta.annotation.Resource;
+
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 
 /**
  * <p>
@@ -39,6 +56,7 @@ import java.util.*;
  * @author 阿龙
  * @since 2026-12-7
  */
+@Slf4j
 @Service
 public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IShopService {
     @Resource
@@ -48,36 +66,162 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     @Resource(name = "shopBloomFilter")
     private BloomFilterHandler shopBloomFilter;
 
+    //锁
+    @Resource
+    private ServiceLockTool serviceLockTool;
+
+    @Resource
+    private SnowflakeIdGenerator snowflakeIdGenerator;
+
+    @Value("${hmdp.cache.shop-logical-seconds:1200}")
+    private long shopLogicalSeconds;
+
     @Override
     public Result queryGetByid(Long id) {
 
-        // 1. 先查正常缓存
+        // 1. 先查正常缓存（逻辑过期包装）
         RedisKeyBuild cacheKey = RedisKeyBuild.createRedisKey(RedisKeyManage.CACHE_SHOP, id);
-        Shop shop = redisCache.get(cacheKey, Shop.class);
+        RedisKeyBuild nullKey = RedisKeyBuild.createRedisKey(RedisKeyManage.CACHE_SHOP_NULL, id);
+
+        RedisData cacheData = redisCache.get(cacheKey, RedisData.class);
+        Shop shop = toShop(cacheData);
         if (shop != null) {
+            if (cacheData.getExpireTime() != null
+                    && cacheData.getExpireTime().isAfter(LocalDateTime.now())) {
+                return Result.ok(shop);
+            }
+            // 逻辑已过期：先返回旧值，只有一个线程尝试重建
+            tryRebuildShopCache(id, cacheKey, nullKey);
             return Result.ok(shop);
         }
 
+        //怒龙过滤器不存在
         if(!shopBloomFilter.contains(String.valueOf(id))){
             return Result.fail(BaseCode.SHOP_NOT_EXIST);
         }
 
-        // 2. 再查空值缓存，防止缓存穿透
-        RedisKeyBuild nullKey = RedisKeyBuild.createRedisKey(RedisKeyManage.CACHE_SHOP_NULL, id);
-        if (redisCache.hasKey(nullKey)) {
+        if(redisCache.hasKey(nullKey)){
             return Result.fail(BaseCode.SHOP_NOT_EXIST);
         }
 
-        // 3. 缓存都没有，查数据库
-        shop = getById(id);
-        if (shop == null) {
-            redisCache.set(nullKey, "1", CacheTtl.SHOP_NULL);
-            return Result.fail(BaseCode.SHOP_NOT_EXIST);
+        //加锁
+       try {
+           return rebuildShopCache(id, cacheKey, nullKey);
+       }catch (InterruptedException e){
+           Thread.currentThread().interrupt();
+           return Result.fail("系统繁忙，请稍后再试");
+       }
+    }
+
+    private Result rebuildShopCache(Long id, RedisKeyBuild cacheKey, RedisKeyBuild nullKey)
+            throws InterruptedException {
+
+        RLock lock = serviceLockTool.getLock(
+                LockType.Reentrant,
+                DistributedLockConstants.REBUILD_SHOP_CACHE,
+                new String[]{String.valueOf(id)});
+
+        boolean locked = false;
+        try {
+            locked = lock.tryLock(1, TimeUnit.SECONDS);
+
+            // 没抢到锁：别人在重建，重试读缓存，不要递归
+            if (!locked) {
+                for (int i = 0; i < 3; i++) {
+                    Shop cached = toShop(redisCache.get(cacheKey, RedisData.class));
+                    if (cached != null) {
+                        return Result.ok(cached);
+                    }
+                    Thread.sleep(100);
+                }
+                return Result.fail(BaseCode.SHOP_NOT_EXIST);
+            }
+
+            // 双重检查：等锁期间别人可能已经写好
+            RedisData latest = redisCache.get(cacheKey, RedisData.class);
+            if (latest != null && latest.getExpireTime() != null
+                    && latest.getExpireTime().isAfter(LocalDateTime.now())) {
+                Shop cached = toShop(latest);
+                if (cached != null) {
+                    return Result.ok(cached);
+                }
+            }
+            if (redisCache.hasKey(nullKey)) {
+                return Result.fail(BaseCode.SHOP_NOT_EXIST);
+            }
+
+            Shop shop = getById(id);
+            if (shop == null) {
+                redisCache.set(nullKey, "1", jitter(CacheTtl.SHOP_NULL, 60));
+                return Result.fail(BaseCode.SHOP_NOT_EXIST);
+            }
+
+            writeShopCache(cacheKey, shop);
+            return Result.ok(shop);
+        } finally {
+            if (locked && lock.isHeldByCurrentThread()) {
+                lock.unlock();
+            }
         }
+    }
 
+    /**
+     * 逻辑过期：一个线程重建，其他线程直接返回旧值。
+     */
+    private void tryRebuildShopCache(Long id, RedisKeyBuild cacheKey, RedisKeyBuild nullKey) {
+        RLock lock = serviceLockTool.getLock(
+                LockType.Reentrant,
+                DistributedLockConstants.REBUILD_SHOP_CACHE,
+                new String[]{String.valueOf(id)});
 
-        redisCache.set(cacheKey, shop, CacheTtl.SHOP);
-        return Result.ok(shop);
+        boolean locked = false;
+        try {
+            locked = lock.tryLock();
+            if (!locked) {
+                return;
+            }
+
+            RedisData latest = redisCache.get(cacheKey, RedisData.class);
+            if (latest != null && latest.getExpireTime() != null
+                    && latest.getExpireTime().isAfter(LocalDateTime.now())) {
+                return;
+            }
+
+            Shop fresh = getById(id);
+            if (fresh == null) {
+                redisCache.del(cacheKey);
+                redisCache.set(nullKey, "1", jitter(CacheTtl.SHOP_NULL, 60));
+                return;
+            }
+            writeShopCache(cacheKey, fresh);
+        } catch (Exception e) {
+            // 重建失败时仍有旧值可返回，不能把请求打成 500
+            log.error("逻辑过期重建失败，返回旧值 shopId={}", id, e);
+        } finally {
+            if (locked && lock.isHeldByCurrentThread()) {
+                lock.unlock();
+            }
+        }
+    }
+
+    private Shop toShop(RedisData data) {
+        if (data == null || data.getData() == null) {
+            return null;
+        }
+        return JSONUtil.toBean(JSONUtil.toJsonStr(data.getData()), Shop.class);
+    }
+
+    private void writeShopCache(RedisKeyBuild cacheKey, Shop shop) {
+        RedisData data = new RedisData();
+        data.setData(shop);
+        data.setExpireTime(LocalDateTime.now().plusSeconds(shopLogicalSeconds));
+
+        long physicalSeconds = shopLogicalSeconds * 4 + 3600;
+        redisCache.set(cacheKey, data, Duration.ofSeconds(physicalSeconds));
+    }
+
+    private Duration jitter(Duration base, long maxExtraSeconds) {
+        return base.plusSeconds(ThreadLocalRandom.current().nextLong(maxExtraSeconds));
     }
 
 
@@ -85,19 +229,71 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public Result updateShop(Shop shop) {
-        //1.更新数据库
-        updateById(shop);
-        //2.删除缓存
         Long id = shop.getId();
         if (id == null) {
             return Result.fail("店铺id不能为空");
         }
-        redisCache.del(RedisKeyBuild.createRedisKey(RedisKeyManage.CACHE_SHOP, id),
-                RedisKeyBuild.createRedisKey(RedisKeyManage.CACHE_SHOP_NULL, id));
+
+        Shop old = getById(id);
+        if (old == null) {
+            return Result.fail("店铺不存在");
+        }
+
+        updateById(shop);
+
+        RedisKeyBuild cacheKey = RedisKeyBuild.createRedisKey(
+                RedisKeyManage.CACHE_SHOP, id);
+        RedisKeyBuild nullKey = RedisKeyBuild.createRedisKey(
+                RedisKeyManage.CACHE_SHOP_NULL, id);
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            redisCache.del(cacheKey, nullKey);
+                            syncShopGeo(old, shop);
+                        }
+                    });
+        } else {
+            redisCache.del(cacheKey, nullKey);
+            syncShopGeo(old, shop);
+        }
 
         return Result.ok();
+    }
+
+    /**
+     * 更新店铺后同步 GEO 坐标，避免附近商铺仍按旧位置排序。
+     * updateById 只更新非空字段，这里用旧值补齐未传的坐标和类型。
+     */
+    private void syncShopGeo(Shop old, Shop updated) {
+        Double x = updated.getX() != null ? updated.getX() : old.getX();
+        Double y = updated.getY() != null ? updated.getY() : old.getY();
+        Long newTypeId = updated.getTypeId() != null ? updated.getTypeId() : old.getTypeId();
+        Long oldTypeId = old.getTypeId();
+
+        if (x == null || y == null || newTypeId == null) {
+            return;
+        }
+
+        boolean typeChanged = !Objects.equals(oldTypeId, newTypeId);
+        boolean coordChanged = !Objects.equals(x, old.getX()) || !Objects.equals(y, old.getY());
+
+        if (typeChanged && oldTypeId != null) {
+            redis.opsForGeo().remove(
+                    RedisConstants.SHOP_GEO_KEY + oldTypeId,
+                    String.valueOf(old.getId()));
+        }
+
+        if (coordChanged || typeChanged) {
+            redis.opsForGeo().add(
+                    RedisConstants.SHOP_GEO_KEY + newTypeId,
+                    new Point(x, y),
+                    String.valueOf(old.getId()));
+        }
     }
 
     @Override
@@ -117,11 +313,11 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         String key= RedisConstants.SHOP_GEO_KEY + typeId;
         //查询redis，按照距离排序 --得到Ship Id distance
         GeoResults<RedisGeoCommands.GeoLocation<String>> results = redis.opsForGeo()
-                .search(key, GeoReference.fromCoordinate(x, y), new Distance(5000), RedisGeoCommands.GeoRadiusCommandArgs
-                        .newGeoRadiusArgs().includeDistance().limit(end));//范围5km
+                .search(key, GeoReference.fromCoordinate(x, y), new Distance(5000), RedisGeoCommands.GeoSearchCommandArgs
+                        .newGeoSearchArgs().includeDistance().limit(end));//范围5km
         //4.解析出id
         if(results==null ){
-            return Result.ok();
+            return Result.ok(Collections.emptyList());
         }
         List<GeoResult<RedisGeoCommands.GeoLocation<String>>> list = results.getContent();
 
@@ -161,12 +357,29 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Result saveShop(Shop shop) {
+        Long id = snowflakeIdGenerator.nextId();
+        shop.setId(id);
         if(!save(shop)){
             return Result.fail("新增店铺失败");
         }
 
-        shopBloomFilter.add(String.valueOf(shop.getId()));
-        return Result.ok(shop.getId());
+        redisCache.del(RedisKeyBuild.createRedisKey(
+                RedisKeyManage.CACHE_SHOP_NULL,id
+        ));
+        shopBloomFilter.add(String.valueOf(id));
+
+        // 坐标存在就同步 GEO
+        if (shop.getX() != null && shop.getY() != null && shop.getTypeId() != null) {
+            redis.opsForGeo().add(
+                    RedisConstants.SHOP_GEO_KEY + shop.getTypeId(),
+                    new Point(shop.getX(), shop.getY()),
+                    String.valueOf(id));
+        }
+
+
+
+        return Result.ok(id);
     }
 }

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.constant.RedisKeyManage;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.Voucher;
+import com.hmdp.id.SnowflakeIdGenerator;
 import com.hmdp.mapper.VoucherMapper;
 import com.hmdp.entity.SeckillVoucher;
 import com.hmdp.redis.RedisCache;
@@ -33,6 +34,9 @@ public class VoucherServiceImpl extends ServiceImpl<VoucherMapper, Voucher> impl
     @Resource
     private RedisCache redisCache;
 
+    @Resource
+    private SnowflakeIdGenerator snowflakeIdGenerator;
+
     @Override
     public Result queryVoucherOfShop(Long shopId) {
         // 查询优惠券信息
@@ -42,13 +46,17 @@ public class VoucherServiceImpl extends ServiceImpl<VoucherMapper, Voucher> impl
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void addSeckillVoucher(Voucher voucher) {
-        // 保存优惠券
+        // tb_voucher 是分片表，id 必须显式赋值
+        voucher.setId(snowflakeIdGenerator.nextId());
         save(voucher);
+
         // 保存秒杀信息
         SeckillVoucher seckillVoucher = new SeckillVoucher();
+        seckillVoucher.setId(snowflakeIdGenerator.nextId());
         seckillVoucher.setVoucherId(voucher.getId());
+        seckillVoucher.setInitStock(voucher.getStock());
         seckillVoucher.setStock(voucher.getStock());
         seckillVoucher.setBeginTime(voucher.getBeginTime());
         seckillVoucher.setEndTime(voucher.getEndTime());
