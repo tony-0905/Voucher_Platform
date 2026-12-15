@@ -77,5 +77,9 @@ public class VoucherOrder implements Serializable {
      */
     private LocalDateTime updateTime;
 
+    /**
+     * 对账状态：1 待处理；2 异常；3 不一致；4 一致
+     */
+    private Integer reconciliationStatus;
 
 }

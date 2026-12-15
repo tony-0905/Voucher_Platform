@@ -1,12 +1,13 @@
 package com.hmdp.service.impl;
 
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.hmdp.entity.VoucherOrderRouter;
+import com.hmdp.entity.VoucherReconcileLog;
 import com.hmdp.enums.BusinessType;
 import com.hmdp.enums.LogType;
 import com.hmdp.enums.ReconciliationStatus;
 import com.hmdp.id.SnowflakeIdGenerator;
-import com.hmdp.mapper.VoucherOrderRouterMapper;
+import com.hmdp.mapper.VoucherReconcileLogMapper;
+import com.hmdp.mq.message.SeckillVoucherMessage;
 import com.hmdp.service.IVoucherReconcileLogService;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
@@ -14,20 +15,23 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 
 @Service
-public class VoucherReconcileLogServiceImpl extends ServiceImpl<VoucherOrderRouterMapper, VoucherOrderRouter>
-implements IVoucherReconcileLogService {
+public class VoucherReconcileLogServiceImpl
+        extends ServiceImpl<VoucherReconcileLogMapper, VoucherReconcileLog>
+        implements IVoucherReconcileLogService {
 
     @Resource
     private SnowflakeIdGenerator snowflakeIdGenerator;
+
     @Override
     public boolean saveDeductLog(SeckillVoucherMessage msg) {
-        VoucherOrderRouter log = new VoucherOrderRouter().setId(snowflakeIdGenerator.nextId())
+        VoucherReconcileLog log = new VoucherReconcileLog()
+                .setId(snowflakeIdGenerator.nextId())
                 .setOrderId(msg.getOrderId())
                 .setUserId(msg.getUserId())
                 .setVoucherId(msg.getVoucherId())
                 .setMessageId(msg.getMessageId())
                 .setDetail("order created")
-                .setBeforeQty(msg.getBeforeQty())     // 扣减方向：正向
+                .setBeforeQty(msg.getBeforeQty())
                 .setChangeQty(msg.getChangeQty())
                 .setAfterQty(msg.getAfterQty())
                 .setTraceId(msg.getTraceId())
@@ -40,23 +44,24 @@ implements IVoucherReconcileLogService {
     }
 
     @Override
-    public boolean saveRestoreLog(SeckillVoucherMessage msg) {
-        VoucherOrderRouter log = new VoucherOrderRouter().setId(snowflakeIdGenerator.nextId())
+    public boolean saveRestoreLog(SeckillVoucherMessage msg, BusinessType businessType, String detail) {
+        VoucherReconcileLog log = new VoucherReconcileLog()
+                .setId(snowflakeIdGenerator.nextId())
                 .setOrderId(msg.getOrderId())
                 .setUserId(msg.getUserId())
                 .setVoucherId(msg.getVoucherId())
                 .setMessageId(msg.getMessageId())
-                .setDetail("order created")
-                .setBeforeQty(msg.getBeforeQty())     // 扣减方向：正向
+                .setDetail(detail)
+                // 恢复是反着来的：变更前 = 扣减后的数量，变更后 = 扣减前的数量
+                .setBeforeQty(msg.getAfterQty())
                 .setChangeQty(msg.getChangeQty())
-                .setAfterQty(msg.getAfterQty())
+                .setAfterQty(msg.getBeforeQty())
                 .setTraceId(msg.getTraceId())
                 .setLogType(LogType.RESTORE.getCode())
-                .setBusinessType(BusinessType.SUCCESS.getCode())
+                .setBusinessType(businessType.getCode())
                 .setReconciliationStatus(ReconciliationStatus.PENDING.getCode())
                 .setCreateTime(LocalDateTime.now())
                 .setUpdateTime(LocalDateTime.now());
-
         return save(log);
     }
 }

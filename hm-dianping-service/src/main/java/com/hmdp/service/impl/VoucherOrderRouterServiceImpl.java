@@ -7,7 +7,7 @@ import com.hmdp.service.IVoucherOrderRouterService;
 import org.springframework.stereotype.Service;
 
 @Service
-public class IVoucherOrderRouterServiceimpl extends ServiceImpl<VoucherOrderRouterMapper, VoucherOrderRouter> implements IVoucherOrderRouterService {
+public class VoucherOrderRouterServiceImpl extends ServiceImpl<VoucherOrderRouterMapper, VoucherOrderRouter> implements IVoucherOrderRouterService {
     @Override
     public VoucherOrderRouter getByOrderId(Long orderId) {
         return lambdaQuery().eq(VoucherOrderRouter::getOrderId, orderId).one();

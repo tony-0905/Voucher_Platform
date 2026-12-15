@@ -58,6 +58,10 @@ public class RollbackFailureLog implements Serializable {
      * Create Time
      */
     private LocalDateTime createTime;
+    /*
+     * Update Time
+     */
+    private LocalDateTime updateTime;
 
 
 }

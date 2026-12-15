@@ -11,6 +11,7 @@ import com.hmdp.redis.RedisCache;
 import com.hmdp.redis.RedisKeyBuild;
 import com.hmdp.service.ISeckillVoucherService;
 import com.hmdp.service.IVoucherService;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,6 +20,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -50,29 +52,51 @@ public class VoucherServiceImpl extends ServiceImpl<VoucherMapper, Voucher> impl
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void addSeckillVoucher(Voucher voucher) {
-        // tb_voucher 是分片表，id 必须显式赋值
+    public Long addVoucher(Voucher voucher) {
         voucher.setId(snowflakeIdGenerator.nextId());
         save(voucher);
+        return voucher.getId();
+    }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long addSeckillVoucher(Voucher voucher) {
 
+        Long voucherId = addVoucher(voucher);
 
-        // 保存秒杀信息
-        SeckillVoucher seckillVoucher = new SeckillVoucher();
+        SeckillVoucher seckillVoucher =  new SeckillVoucher();
         seckillVoucher.setId(snowflakeIdGenerator.nextId());
-        seckillVoucher.setVoucherId(voucher.getId());
         seckillVoucher.setInitStock(voucher.getStock());
+        seckillVoucher.setVoucherId(voucherId);
         seckillVoucher.setStock(voucher.getStock());
         seckillVoucher.setBeginTime(voucher.getBeginTime());
         seckillVoucher.setEndTime(voucher.getEndTime());
+
         seckillVoucherService.save(seckillVoucher);
 
-        //保存秒杀库存到redis
-        RedisKeyBuild stockKey = RedisKeyBuild.createRedisKey(
-                RedisKeyManage.SECKILL_STOCK, voucher.getId());
-        redisCache.set(stockKey, voucher.getStock());
+        // 事务提交后再写 Redis：DB 是真相，Redis 只是投影
+        RedisKeyBuild stockKey = RedisKeyBuild.createRedisKey(RedisKeyManage.SECKILL_STOCK, voucherId);
+        long ttlSeconds = ttlUntilEnd(seckillVoucher.getEndTime());
+        
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        redisCache.set(stockKey, String.valueOf(
+                                seckillVoucher.getStock()
+                        ),Duration.ofSeconds(ttlSeconds));
+                    }
+                }
+        );
 
+        return voucherId;
+
+
+    }
+
+    private long ttlUntilEnd(LocalDateTime endTime) {
+        long seconds = Duration.between(LocalDateTime.now(), endTime).getSeconds();
+        return Math.max(1L, seconds + Duration.ofDays(1).getSeconds());
     }
 
 

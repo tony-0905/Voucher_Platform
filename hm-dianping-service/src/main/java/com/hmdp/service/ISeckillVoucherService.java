@@ -1,5 +1,6 @@
 package com.hmdp.service;
 
+import com.hmdp.model.SeckillVoucherFullModel;
 import com.hmdp.entity.SeckillVoucher;
 import com.baomidou.mybatisplus.extension.service.IService;
 
@@ -13,4 +14,6 @@ import com.baomidou.mybatisplus.extension.service.IService;
  */
 public interface ISeckillVoucherService extends IService<SeckillVoucher> {
 
+    void loadVoucherStock(Long voucherId);
+    SeckillVoucherFullModel queryByVoucherId(Long voucherId);
 }

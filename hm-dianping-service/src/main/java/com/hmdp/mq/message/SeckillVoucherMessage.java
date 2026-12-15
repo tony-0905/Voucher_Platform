@@ -1,4 +1,4 @@
-package com.hmdp.com.hmdp.mq.message;
+package com.hmdp.mq.message;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;

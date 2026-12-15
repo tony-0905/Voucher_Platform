@@ -1,7 +1,8 @@
 package com.hmdp.entity;
 
 
-import cn.hutool.core.date.DateTime;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -19,6 +20,8 @@ public class VoucherOrderRouter implements Serializable {
     /*
      * 主键，雪花 id
      */
+    
+    @TableId(value = "id", type = IdType.INPUT)
     private Long id;
     /*
      * 订单id
@@ -40,10 +43,5 @@ public class VoucherOrderRouter implements Serializable {
      * 更新时间
      */
     private LocalDateTime updateTime;
-
-    /**
-     * 对账状态：1 待处理；2 异常；3 不一致；4 一致
-     */
-    private Integer reconciliationStatus;
 
 }
