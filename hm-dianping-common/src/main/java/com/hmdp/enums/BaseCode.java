@@ -24,7 +24,10 @@ public enum BaseCode {
     NOT_FRIEND(20005, "你们还不是好友"),
 
     // 90xxx：系统
-    SYSTEM_BUSY(90001, "系统繁忙，请稍后重试");
+    SYSTEM_BUSY(90001, "系统繁忙，请稍后重试"),
+    SECKILL_STOCK_NOT_LOADED(10008, "秒杀库存未加载"),
+    SECKILL_VOUCHER_OFF_SHELF(10009, "秒杀券已下架"),
+    SECKILL_VOUCHER_EXPIRED(10010, "秒杀券已过期");
 
     private final int code;
     private final String msg;

@@ -26,7 +26,7 @@ public class VoucherOrderController {
     @Autowired
     private IVoucherOrderService voucherService;
     @PostMapping("seckill/{id}")
-    public Result seckillVoucher(@PathVariable("id") Long voucherId) throws InterruptedException {
+    public Result seckillVoucher(@PathVariable("id") Long voucherId) {
 
         return voucherService.seckillVoucher(voucherId);
     }

@@ -3,6 +3,7 @@ package com.hmdp.service;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.VoucherOrder;
 import com.baomidou.mybatisplus.extension.service.IService;
+import com.hmdp.mq.message.SeckillVoucherMessage;
 
 /**
  * <p>
@@ -14,12 +15,9 @@ import com.baomidou.mybatisplus.extension.service.IService;
  */
 public interface IVoucherOrderService extends IService<VoucherOrder> {
 
-    Result seckillVoucher(Long voucherId) throws InterruptedException;
-
-    void createVoucherOrder(VoucherOrder voucherOrder);
-
-     void handleVoucherOrder(VoucherOrder voucherOrder);
+    Result seckillVoucher(Long voucherId);
 
     void cancelIfUnpaid(Long orderId);
-//    Result createVoucherOrder(Long voucherId);
+
+    boolean createVoucherOrder(SeckillVoucherMessage msg);
 }

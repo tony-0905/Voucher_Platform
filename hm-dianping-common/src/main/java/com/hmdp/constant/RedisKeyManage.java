@@ -12,8 +12,7 @@ public enum RedisKeyManage {
     CACHE_SHOP_TYPE("cache:shop:type", "商铺类型"),
     LOCK_SHOP("lock:shop:%s", "商铺缓存重建锁"),
 
-    SECKILL_ORDER("seckill:order:%s", "秒杀下单用户集合"),
-    SECKILL_STREAM("stream.orders", "秒杀订单消息流"),
+    SECKILL_ORDER("seckill:user:{%s}", "秒杀下单用户集合"),
     BLOG_LIKED("blog:liked:%s", "博客点赞"),
     FEED("feed:%s", "关注推送"),
     SHOP_GEO("shop:geo:%s", "商铺地理坐标"),
@@ -21,7 +20,8 @@ public enum RedisKeyManage {
     USER_SIGN("sign:%s:%s", "用户签到（用户id + yyyyMM）"),
     SECKILL_STOCK("seckill:stock:{%s}", "秒杀库存"),
     SECKILL_VOUCHER("seckill:voucher:{%s}", "秒杀券详情缓存"),
-    SECKILL_VOUCHER_NULL("seckill:voucher:null:{%s}", "秒杀券空值缓存");
+    SECKILL_VOUCHER_NULL("seckill:voucher:null:{%s}", "秒杀券空值缓存"),
+    SECKILL_TRACE_LOG("seckill:trace:log:{%s}", "秒杀扣减流水");
 
     private final String key;
     private final String desc;

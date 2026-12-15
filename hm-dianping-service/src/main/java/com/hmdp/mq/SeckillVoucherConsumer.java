@@ -1,0 +1,54 @@
+package com.hmdp.mq;
+
+
+import cn.hutool.json.JSONUtil;
+import com.hmdp.exception.VoucherOrderExistException;
+import com.hmdp.mq.message.SeckillVoucherMessage;
+import com.hmdp.service.IVoucherOrderService;
+import com.hmdp.service.SeckillRollbackService;
+import jakarta.annotation.Resource;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.support.Acknowledgment;
+import org.springframework.stereotype.Component;
+
+@Slf4j
+@Component
+public class SeckillVoucherConsumer {
+
+    @Resource
+    private IVoucherOrderService voucherOrderService;
+
+    @Resource
+    private SeckillRollbackService rollbackService;
+
+    @KafkaListener(topics = "${hmdp.kafka.topic.seckill-voucher}")
+    public void onMessage(String value, Acknowledgment ack){
+
+        SeckillVoucherMessage msg = JSONUtil.toBean(value, SeckillVoucherMessage.class);
+        log.info("收到订单消息：{}", value);
+        long delay = System.currentTimeMillis() - msg.getProducerTime();
+        if (delay > 10_000L) {
+            log.warn("秒杀消息延迟 {}ms，丢弃，orderId={}", delay, msg.getOrderId());
+            rollbackService.rollbackAfterDeduct(msg, true, "timeout");
+            ack.acknowledge();
+            return;
+        }
+
+        try {
+            voucherOrderService.createVoucherOrder(msg);
+            ack.acknowledge();
+        } catch (VoucherOrderExistException e){
+            // 订单已存在：之前其实成功了（重复消费/重试），不能 srem 用户
+            log.warn("订单已存在，跳过，orderId={}", msg.getOrderId());
+            rollbackService.rollbackAfterDeduct(msg, false, "order exist");
+            ack.acknowledge();
+        }catch (Exception e){
+            log.error("创建订单失败，orderId={}", msg.getOrderId(), e);
+            rollbackService.rollbackAfterDeduct(msg, true, "consume failed");
+            // 失败已补偿，ack 掉；不 ack 会重新投递 → 重复补偿
+            ack.acknowledge();
+        }
+    }
+
+}
