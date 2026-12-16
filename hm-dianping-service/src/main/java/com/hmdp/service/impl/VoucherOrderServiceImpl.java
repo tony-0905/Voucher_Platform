@@ -86,6 +86,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
     @Override
     public Result seckillVoucher(Long voucherId) {
+        // 1. 获取用户
         Long userId = UserHolder.getUser().getId();
 
         // 1. 券详情（缓存）+ 库存 key 懒加载，必须在 Lua 之前
@@ -180,6 +181,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 .eq(VoucherOrder::getStatus, OrderStatus.NORMAL.getCode())
                 .count();
         if (count > 0) {
+            log.info("用户已领取过该券 orderId={}", msg.getOrderId());
             throw new VoucherOrderExistException(msg.getOrderId());
         }
 
@@ -201,6 +203,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 .setStatus(OrderStatus.NORMAL.getCode())
                 .setReconciliationStatus(ReconciliationStatus.PENDING.getCode())
                 .setCreateTime(LocalDateTime.now());
+        //保存订单
         save(order);
 
         // 4. 写路由：和订单同一个事务（分库键都是 user_id，落同一个物理库）

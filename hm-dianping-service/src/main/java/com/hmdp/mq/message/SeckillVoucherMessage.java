@@ -20,7 +20,9 @@ public class SeckillVoucherMessage implements Serializable {
     private Long userId;
 
     private Long voucherId;
+
     private Long orderId;
+
     private Long traceId;
 
     /** Lua 返回的三个数量，回滚补偿要用 */
