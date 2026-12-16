@@ -1,14 +1,17 @@
 package com.hmdp.controller;
 
-
 import com.hmdp.dto.Result;
 import com.hmdp.service.IVoucherOrderService;
-import com.hmdp.service.IVoucherService;
-import com.hmdp.service.impl.VoucherOrderServiceImpl;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.hmdp.service.SeckillAccessTokenService;
+import com.hmdp.service.SeckillRateLimitService;
+import com.hmdp.task.ReconciliationTask;
+import com.hmdp.utils.UserHolder;
+import jakarta.annotation.Resource;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -23,11 +26,54 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/voucher-order")
 public class VoucherOrderController {
 
-    @Autowired
-    private IVoucherOrderService voucherService;
-    @PostMapping("seckill/{id}")
-    public Result seckillVoucher(@PathVariable("id") Long voucherId) {
+    @Resource
+    private IVoucherOrderService voucherOrderService;
 
-        return voucherService.seckillVoucher(voucherId);
+    @Resource
+    private SeckillAccessTokenService accessTokenService;
+
+    @Resource
+    private SeckillRateLimitService rateLimitService;
+    @Resource
+    private ReconciliationTask reconciliationTask;
+
+    /** 手动触发一次对账（测试/运维用） */
+    @PostMapping("/reconciliation/run")
+    public Result runReconciliation() {
+        reconciliationTask.run();
+        return Result.ok();
+    }
+
+    /** 领一次性秒杀令牌（用户维度限流：5 次 / 10 秒） */
+    @GetMapping("/seckill/token/{id}")
+    public Result issueToken(@PathVariable("id") Long voucherId) {
+        Long userId = UserHolder.getUser().getId();
+        rateLimitService.check(voucherId, userId, "token", 5, 10_000);
+        return Result.ok(accessTokenService.issue(voucherId, userId));
+    }
+
+    /** 秒杀下单（必须带 accessToken；用户维度限流：3 次 / 5 秒） */
+    @PostMapping("/seckill/{id}")
+    public Result seckillVoucher(@PathVariable("id") Long voucherId,
+                                 @RequestParam(name = "accessToken", required = false) String accessToken) {
+        Long userId = UserHolder.getUser().getId();
+        rateLimitService.check(voucherId, userId, "order", 3, 5_000);
+        if (accessTokenService.isEnabled()
+                && !accessTokenService.consume(voucherId, userId, accessToken)) {
+            return Result.fail("令牌校验失败或已失效");
+        }
+        return voucherOrderService.seckillVoucher(voucherId);
+    }
+
+    /** 查询订单（异步落单可能还在创建中，前端轮询） */
+    @GetMapping("/{orderId}")
+    public Result getOrder(@PathVariable("orderId") Long orderId) {
+        return voucherOrderService.getOrder(orderId);
+    }
+
+    /** 取消订单（只能取消自己的正常订单） */
+    @PostMapping("/cancel/{orderId}")
+    public Result cancelOrder(@PathVariable("orderId") Long orderId) {
+        return voucherOrderService.cancelOrder(orderId);
     }
 }

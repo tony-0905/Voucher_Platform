@@ -16,6 +16,7 @@ public enum BaseCode {
     SECKILL_REPEAT_ORDER(10006, "不能重复下单"),
     REQUEST_FREQUENT(10007, "请求过于频繁，请稍后再试"),
 
+
     // 20xxx：用户 / 聊天
     USER_NOT_EXIST(20001, "用户不存在"),
     LOGIN_CODE_ERROR(20002, "验证码错误"),

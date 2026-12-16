@@ -2,7 +2,6 @@ server:
   port: 8081
 
 hmdp:
-
   id:
     worker-id: 1
     data-center-id: 1
@@ -25,6 +24,12 @@ hmdp:
         name: voucher-id-bloom
         expected-insertions: 100000
         false-probability: 0.01
+
+seckill:
+  access-token:
+    enabled: true
+    ttl-seconds: 30
+
 spring:
   application:
     name: hmdp

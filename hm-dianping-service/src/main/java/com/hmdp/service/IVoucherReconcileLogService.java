@@ -10,4 +10,9 @@ public interface IVoucherReconcileLogService extends IService<VoucherReconcileLo
     boolean saveDeductLog(SeckillVoucherMessage msg);
 
     boolean saveRestoreLog(SeckillVoucherMessage msg, BusinessType businessType, String detail);
+
+    boolean saveRestoreLog(Long orderId, Long userId, Long voucherId, Long traceId,
+                           Integer beforeQty, Integer afterQty,
+                           BusinessType businessType, String detail);
+
 }

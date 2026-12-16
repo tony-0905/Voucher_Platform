@@ -8,10 +8,7 @@ import com.hmdp.dto.Result;
 import com.hmdp.entity.SeckillVoucher;
 import com.hmdp.entity.VoucherOrder;
 import com.hmdp.entity.VoucherOrderRouter;
-import com.hmdp.enums.BaseCode;
-import com.hmdp.enums.LogType;
-import com.hmdp.enums.OrderStatus;
-import com.hmdp.enums.ReconciliationStatus;
+import com.hmdp.enums.*;
 import com.hmdp.exception.HmdpFrameException;
 import com.hmdp.exception.VoucherOrderExistException;
 import com.hmdp.id.SnowflakeIdGenerator;
@@ -22,17 +19,12 @@ import com.hmdp.model.SeckillVoucherFullModel;
 import com.hmdp.mq.SeckillVoucherProducer;
 import com.hmdp.mq.message.SeckillVoucherMessage;
 import com.hmdp.redis.RedisKeyBuild;
-import com.hmdp.service.ISeckillVoucherService;
-import com.hmdp.service.IVoucherOrderRouterService;
-import com.hmdp.service.IVoucherOrderService;
-import com.hmdp.service.IVoucherReconcileLogService;
+import com.hmdp.service.*;
 import com.hmdp.utils.UserHolder;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RDelayedQueue;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -60,8 +52,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Resource
     private ISeckillVoucherService seckillVoucherService;
 
-    @Autowired
-    private StringRedisTemplate redis;
+    @Resource
+    private SeckillRollbackService rollbackService;
 
     @Resource
     private SnowflakeIdGenerator snowflakeIdGenerator;
@@ -225,44 +217,109 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     }
 
     @Override
-    @Transactional
-    public void cancelIfUnpaid(Long orderId) {
-        VoucherOrder order = getById(orderId);
-        if (order == null || !Integer.valueOf(1).equals(order.getStatus())) {
-            log.info("订单无需取消 orderId={}, status={}",
-                    orderId, order == null ? "not found" : order.getStatus());
-            return;
+    public Result getOrder(Long orderId) {
+        Long userId = UserHolder.getUser().getId();
+        VoucherOrderRouter  router = routerService.getByOrderId(orderId);
+        if(router == null){
+            return Result.fail("订单不存在");
         }
+        if (!router.getUserId().equals(userId)) {
+            return Result.fail("订单不属于当前用户,无权查看");
+        }
+        VoucherOrder order = lambdaQuery()
+                .eq(VoucherOrder::getId, orderId)
+                .eq(VoucherOrder::getUserId,userId)
+                .eq(VoucherOrder::getVoucherId, router.getVoucherId())
+                .one();
+        return order == null ? Result.fail("订单创建中请稍后") : Result.ok(order);
 
-        boolean updated = update()
-                .eq("id", orderId)
-                .eq("status", 1)
-                .set("status", 4)
-                .set("update_time", LocalDateTime.now())
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Result cancelOrder(Long orderId) {
+        Long userId = UserHolder.getUser().getId();
+        VoucherOrderRouter router = routerService.getByOrderId(orderId);
+        if (router == null) {
+            return Result.fail("订单不存在");
+        }
+        if (!router.getUserId().equals(userId)) {
+            return Result.fail("无权取消");
+        }
+        VoucherOrder order = lambdaQuery()
+                .eq(VoucherOrder::getId, orderId)
+                .eq(VoucherOrder::getUserId, userId)
+                .eq(VoucherOrder::getVoucherId, router.getVoucherId())
+                .one();
+        if (order == null || !Integer.valueOf(OrderStatus.NORMAL.getCode()).equals(order.getStatus())) {
+            return Result.fail("订单不存在或已取消");
+        }
+        doCancel(order);
+        return Result.ok(true);
+    }
+
+    private void doCancel(VoucherOrder order) {
+        Long voucherId = order.getVoucherId();
+        Long userId = order.getUserId();
+
+        // 1. 订单状态：正常(1) → 已取消(2)。条件更新，防并发重复取消
+        boolean updated = lambdaUpdate()
+                .set(VoucherOrder::getStatus, OrderStatus.CANCEL.getCode())
+                .set(VoucherOrder::getUpdateTime, LocalDateTime.now())
+                .eq(VoucherOrder::getId, order.getId())
+                .eq(VoucherOrder::getStatus, OrderStatus.NORMAL.getCode())
                 .update();
         if (!updated) {
-            log.info("订单状态已被其他线程修改，跳过 orderId={}", orderId);
+            throw new HmdpFrameException("取消失败，请重试");
+        }
+
+        // 2. DB 库存 +1（带 stock < init_stock 上限）
+        SeckillVoucher sv = seckillVoucherService.lambdaQuery()
+                .eq(SeckillVoucher::getVoucherId, voucherId)
+                .one();
+        if (sv == null) {
+            throw new HmdpFrameException(BaseCode.VOUCHER_NOT_EXIST);
+        }
+        int stockBefore = sv.getStock();
+        if (!seckillVoucherService.rollbackStock(voucherId)) {
+            throw new HmdpFrameException("恢复库存失败");
+        }
+
+        // 3. 写恢复流水（恢复方向：before=恢复前库存，after=恢复后库存）
+        reconcileLogService.saveRestoreLog(order.getId(), userId, voucherId,
+                snowflakeIdGenerator.nextId(), stockBefore, stockBefore + 1,
+                BusinessType.CANCEL, "user cancel");
+
+        // 4. Redis 恢复放到事务提交后：DB 没提交成功就不改 Redis
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        rollbackService.restore(voucherId, userId, order.getId(),
+                                stockBefore, stockBefore + 1, true, "cancel");
+                    }
+                });
+    }
+
+
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelIfUnpaid(Long orderId) {
+        VoucherOrderRouter router = routerService.getByOrderId(orderId);
+        if (router == null) {
+            log.info("延迟取消：路由不存在，跳过 orderId={}", orderId);
             return;
         }
-
-        seckillVoucherService.update()
-                .setSql("stock = stock + 1")
-                .eq("voucher_id", order.getVoucherId())
-                .update();
-
-        String stockKey = RedisKeyBuild.rawKey(
-                RedisKeyManage.SECKILL_STOCK, order.getVoucherId());
-        String orderKey = RedisKeyBuild.rawKey(
-                RedisKeyManage.SECKILL_ORDER, order.getVoucherId());
-
-        if (Boolean.TRUE.equals(redis.hasKey(stockKey))) {
-            redis.opsForValue().increment(stockKey);
-        } else {
-            log.warn("Redis 库存 key 不存在，跳过回补: {}", stockKey);
+        VoucherOrder order = lambdaQuery()
+                .eq(VoucherOrder::getId, orderId)
+                .eq(VoucherOrder::getUserId, router.getUserId())
+                .eq(VoucherOrder::getVoucherId, router.getVoucherId())
+                .one();
+        if (order == null || !Integer.valueOf(OrderStatus.NORMAL.getCode()).equals(order.getStatus())) {
+            log.info("延迟取消：订单无需取消 orderId={}", orderId);
+            return;
         }
-        redis.opsForSet().remove(orderKey, String.valueOf(order.getUserId()));
-
-        log.info("订单取消成功 orderId={}, userId={}, voucherId={}",
-                orderId, order.getUserId(), order.getVoucherId());
+        doCancel(order);
     }
 }

@@ -20,4 +20,8 @@ public interface IVoucherOrderService extends IService<VoucherOrder> {
     void cancelIfUnpaid(Long orderId);
 
     boolean createVoucherOrder(SeckillVoucherMessage msg);
+
+    Result getOrder(Long orderId);
+
+    Result cancelOrder(Long orderId);
 }

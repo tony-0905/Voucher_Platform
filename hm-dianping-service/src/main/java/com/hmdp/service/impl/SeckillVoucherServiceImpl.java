@@ -129,6 +129,11 @@ public class SeckillVoucherServiceImpl extends ServiceImpl<SeckillVoucherMapper,
 
     }
 
+    @Override
+    public boolean rollbackStock(Long voucherId) {
+        return getBaseMapper().rollbackStock(voucherId) > 0;
+    }
+
     private long ttlUntilEnd(LocalDateTime endTime) {
         long seconds = Duration.between(LocalDateTime.now(), endTime).getSeconds();
         return Math.max(1L, seconds + Duration.ofDays(1).getSeconds());

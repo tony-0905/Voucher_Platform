@@ -64,4 +64,26 @@ public class VoucherReconcileLogServiceImpl
                 .setUpdateTime(LocalDateTime.now());
         return save(log);
     }
+
+    @Override
+    public boolean saveRestoreLog(Long orderId, Long userId, Long voucherId, Long traceId, Integer beforeQty, Integer afterQty, BusinessType businessType, String detail) {
+        VoucherReconcileLog log = new VoucherReconcileLog()
+                .setId(snowflakeIdGenerator.nextId())
+                .setOrderId(orderId)
+                .setUserId(userId)
+                .setVoucherId(voucherId)
+                .setDetail(detail)
+                .setBeforeQty(beforeQty)
+                .setChangeQty(afterQty - beforeQty)
+                .setAfterQty(afterQty)
+                .setTraceId(traceId)
+                .setLogType(LogType.RESTORE.getCode())
+                .setBusinessType(businessType.getCode())
+                .setReconciliationStatus(ReconciliationStatus.PENDING.getCode())
+                .setCreateTime(LocalDateTime.now())
+                .setUpdateTime(LocalDateTime.now());
+        return save(log);
+
+
+    }
 }
