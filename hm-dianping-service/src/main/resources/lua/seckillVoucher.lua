@@ -1,3 +1,5 @@
+-- KEYS[4] seckill:outbox
+-- ARGV[10] messageId 消息唯一 id（Outbox 用）
 -- KEYS[1] seckill:stock:{voucherId}
 -- KEYS[2] seckill:user:{voucherId}
 -- KEYS[3] seckill:trace:log:{voucherId}
@@ -24,7 +26,8 @@ local orderId   = ARGV[6]
 local traceId   = ARGV[7]
 local logType   = tonumber(ARGV[8])
 local ttlSeconds = tonumber(ARGV[9])
-
+local outboxKey = KEYS[4]
+local messageId = ARGV[10]
 -- 用 Redis 自己的时间，避免多台机器时钟不一致
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
@@ -83,6 +86,22 @@ redis.call('hset', traceKey, traceId, entry)
 if ttlSeconds and ttlSeconds > 0 then
     redis.call('expire', traceKey, ttlSeconds)
 end
+
+-- 写 Outbox：和扣减在同一个 Lua 里原子完成，Java 进程崩了消息也不丢
+local outboxPayload = cjson.encode({
+    messageId    = messageId,
+    userId       = userId,
+    voucherId    = voucherId,
+    orderId      = orderId,
+    traceId      = traceId,
+    beforeQty    = beforeQty,
+    changeQty    = changeQty,
+    afterQty     = afterQty,
+    producerTime = now,
+    autoIssue    = false
+})
+redis.call('xadd', outboxKey, '*', 'payload', outboxPayload)
+
 
 return cjson.encode({
     code = 0,

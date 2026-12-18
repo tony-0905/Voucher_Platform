@@ -24,7 +24,8 @@ public enum RedisKeyManage {
     SECKILL_STOCK("seckill:stock:{%s}", "秒杀库存"),
     SECKILL_VOUCHER("seckill:voucher:{%s}", "秒杀券详情缓存"),
     SECKILL_VOUCHER_NULL("seckill:voucher:null:{%s}", "秒杀券空值缓存"),
-    SECKILL_TRACE_LOG("seckill:trace:log:{%s}", "秒杀扣减流水");
+    SECKILL_TRACE_LOG("seckill:trace:log:{%s}", "秒杀扣减流水"),
+    SECKILL_OUTBOX("seckill:outbox", "秒杀消息Outbox");
 
 
     private final String key;

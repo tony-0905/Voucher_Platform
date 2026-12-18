@@ -1,6 +1,5 @@
 package com.hmdp.mq;
 
-
 import cn.hutool.json.JSONUtil;
 import com.hmdp.exception.VoucherOrderExistException;
 import com.hmdp.mq.message.SeckillVoucherMessage;
@@ -23,10 +22,22 @@ public class SeckillVoucherConsumer {
     private SeckillRollbackService rollbackService;
 
     @KafkaListener(topics = "${hmdp.kafka.topic.seckill-voucher}")
-    public void onMessage(String value, Acknowledgment ack){
+    public void onMessage(String value, Acknowledgment ack) {
 
-        SeckillVoucherMessage msg = JSONUtil.toBean(value, SeckillVoucherMessage.class);
-        log.info("收到订单消息：{}", value);
+        // 毒消息（JSON 解析失败 / 空消息）：重试也没用，直接 ack 丢弃，避免触发默认重试阻塞分区
+        SeckillVoucherMessage msg;
+        try {
+            msg = JSONUtil.toBean(value, SeckillVoucherMessage.class);
+            if (msg == null || msg.getOrderId() == null) {
+                throw new IllegalArgumentException("消息体为空或缺 orderId");
+            }
+        } catch (Exception e) {
+            log.error("秒杀消息解析失败，直接丢弃并 ack：{}", value, e);
+            ack.acknowledge();
+            return;
+        }
+
+        log.info("收到秒杀消息：{}", value);
         long delay = System.currentTimeMillis() - msg.getProducerTime();
         if (delay > 10_000L) {
             log.warn("秒杀消息延迟 {}ms，丢弃，orderId={}", delay, msg.getOrderId());
@@ -38,17 +49,16 @@ public class SeckillVoucherConsumer {
         try {
             voucherOrderService.createVoucherOrder(msg);
             ack.acknowledge();
-        } catch (VoucherOrderExistException e){
+        } catch (VoucherOrderExistException e) {
             // 订单已存在：之前其实成功了（重复消费/重试），不能 srem 用户
             log.warn("订单已存在，跳过，orderId={}", msg.getOrderId());
             rollbackService.rollbackAfterDeduct(msg, false, "order exist");
             ack.acknowledge();
-        }catch (Exception e){
+        } catch (Exception e) {
             log.error("创建订单失败，orderId={}", msg.getOrderId(), e);
             rollbackService.rollbackAfterDeduct(msg, true, "consume failed");
             // 失败已补偿，ack 掉；不 ack 会重新投递 → 重复补偿
             ack.acknowledge();
         }
     }
-
 }

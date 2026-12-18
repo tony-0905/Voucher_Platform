@@ -61,6 +61,7 @@ spring:
         max.in.flight.requests.per.connection: 5
         delivery.timeout.ms: 5000
         request.timeout.ms: 3000
+        max.block.ms: 1000
     consumer:
       group-id: seckill-order
       enable-auto-commit: false

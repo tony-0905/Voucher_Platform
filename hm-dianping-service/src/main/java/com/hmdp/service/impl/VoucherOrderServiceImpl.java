@@ -16,7 +16,6 @@ import com.hmdp.lua.SeckillVoucherDomain;
 import com.hmdp.lua.SeckillVoucherOperate;
 import com.hmdp.mapper.VoucherOrderMapper;
 import com.hmdp.model.SeckillVoucherFullModel;
-import com.hmdp.mq.SeckillVoucherProducer;
 import com.hmdp.mq.message.SeckillVoucherMessage;
 import com.hmdp.redis.RedisKeyBuild;
 import com.hmdp.service.*;
@@ -42,8 +41,8 @@ import java.util.concurrent.TimeUnit;
  *  服务实现类
  * </p>
  *
- * @author 虎哥
- * @since 2021-12-22
+ * @author along
+ * @since 2026-12-18
  */
 @Slf4j
 @Service
@@ -65,9 +64,6 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private SeckillVoucherOperate seckillVoucherOperate;
 
     @Resource
-    private SeckillVoucherProducer seckillVoucherProducer;
-
-    @Resource
     private IVoucherOrderRouterService routerService;
 
     @Resource
@@ -85,9 +81,11 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         SeckillVoucherFullModel sv = seckillVoucherService.queryByVoucherId(voucherId);
         seckillVoucherService.loadVoucherStock(voucherId);
 
-        // 2. 生成订单号和 traceId
+        // 2. 生成订单号、traceId、消息 id
         long orderId = snowflakeIdGenerator.nextId();
         long traceId = snowflakeIdGenerator.nextId();
+        String messageId = UUID.randomUUID().toString();
+
         long ttlSeconds = Math.max(1L,
                 Duration.between(LocalDateTime.now(), sv.getEndTime()).getSeconds()
                         + Duration.ofDays(1).getSeconds());
@@ -96,7 +94,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         List<String> keys = List.of(
                 RedisKeyBuild.createRedisKey(RedisKeyManage.SECKILL_STOCK, voucherId).getRelKey(),
                 RedisKeyBuild.createRedisKey(RedisKeyManage.SECKILL_ORDER, voucherId).getRelKey(),
-                RedisKeyBuild.createRedisKey(RedisKeyManage.SECKILL_TRACE_LOG, voucherId).getRelKey());
+                RedisKeyBuild.createRedisKey(RedisKeyManage.SECKILL_TRACE_LOG, voucherId).getRelKey(),
+                RedisKeyBuild.createRedisKey(RedisKeyManage.SECKILL_OUTBOX).getRelKey());
 
         String[] args = {
                 voucherId.toString(),
@@ -107,7 +106,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 String.valueOf(orderId),
                 String.valueOf(traceId),
                 String.valueOf(LogType.DEDUCT.getCode()),
-                String.valueOf(ttlSeconds)
+                String.valueOf(ttlSeconds),
+                messageId
         };
 
         SeckillVoucherDomain domain = seckillVoucherOperate.execute(keys, args);
@@ -119,14 +119,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             throw new HmdpFrameException(BaseCode.msgOf(domain.getCode()));
         }
 
-        // 4. 发 Kafka：失败时在回调里回滚 Redis
-        SeckillVoucherMessage msg = new SeckillVoucherMessage(
-                UUID.randomUUID().toString(),
-                userId, voucherId, orderId, traceId,
-                domain.getBeforeQty(), domain.getDeductQty(), domain.getAfterQty(),
-                System.currentTimeMillis(), Boolean.FALSE);
-        seckillVoucherProducer.send(msg);
-
+        // 4. 消息已由 Lua 原子写入 Outbox，由 SeckillOutboxRelay 异步转发 Kafka
         return Result.ok(orderId);
     }
 
