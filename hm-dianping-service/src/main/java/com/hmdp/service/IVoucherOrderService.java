@@ -26,4 +26,8 @@ public interface IVoucherOrderService extends IService<VoucherOrder> {
     Result getOrder(Long orderId);
 
     Result cancelOrder(Long orderId);
+
+    Result getOrderIdByVoucherId(Long voucherId);
+
+    Result cancelOrderByVoucherId(Long voucherId);
 }

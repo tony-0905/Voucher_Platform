@@ -407,4 +407,52 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         }
         doCancel(order, BusinessType.TIMEOUT, "timeout cancel");
     }
+
+    @Override
+    public Result getOrderIdByVoucherId(Long voucherId) {
+        if (voucherId == null) {
+            return Result.fail("优惠券id不能为空");
+        }
+        Long userId = UserHolder.getUser().getId();
+        VoucherOrder order = lambdaQuery()
+                .eq(VoucherOrder::getUserId, userId)
+                .eq(VoucherOrder::getVoucherId, voucherId)
+                .eq(VoucherOrder::getStatus, OrderStatus.NORMAL.getCode())
+                .last("LIMIT 1")
+                .one();
+        if (order == null) {
+            return Result.ok();
+        }
+        // 兼容旧库升级：升级前的历史订单没有路由记录，不能当作当前有效订单
+        if (routerService.getByOrderId(order.getId()) == null) {
+            log.info("按券查订单：历史订单无路由记录，忽略 orderId={}", order.getId());
+            return Result.ok();
+        }
+        return Result.ok(order.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Result cancelOrderByVoucherId(Long voucherId) {
+        if (voucherId == null) {
+            return Result.fail("优惠券id不能为空");
+        }
+        Long userId = UserHolder.getUser().getId();
+        VoucherOrder order = lambdaQuery()
+                .eq(VoucherOrder::getUserId, userId)
+                .eq(VoucherOrder::getVoucherId, voucherId)
+                .eq(VoucherOrder::getStatus, OrderStatus.NORMAL.getCode())
+                .last("LIMIT 1")
+                .one();
+        if (order == null) {
+            return Result.fail("订单不存在或已取消");
+        }
+        // 升级前的历史订单没有路由记录，不能进入取消流程，否则会尝试恢复并未在当前系统扣减的库存
+        if (routerService.getByOrderId(order.getId()) == null) {
+            log.info("按券取消：历史订单无路由记录，拒绝取消 orderId={}", order.getId());
+            return Result.fail("订单不存在或已取消");
+        }
+        doCancel(order, BusinessType.CANCEL, "user cancel");
+        return Result.ok(true);
+    }
 }

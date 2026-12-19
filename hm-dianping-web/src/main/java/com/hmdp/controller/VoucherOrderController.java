@@ -1,6 +1,8 @@
 package com.hmdp.controller;
 
 import com.hmdp.dto.Result;
+import com.hmdp.dto.SeckillOrderQueryDto;
+import com.hmdp.dto.VoucherOrderVoucherDto;
 import com.hmdp.service.IVoucherOrderService;
 import com.hmdp.service.SeckillAccessTokenService;
 import com.hmdp.service.SeckillRateLimitService;
@@ -10,6 +12,7 @@ import jakarta.annotation.Resource;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -75,5 +78,32 @@ public class VoucherOrderController {
     @PostMapping("/cancel/{orderId}")
     public Result cancelOrder(@PathVariable("orderId") Long orderId) {
         return voucherOrderService.cancelOrder(orderId);
+    }
+
+    /** plus 前端：按订单号轮询秒杀订单是否创建成功 */
+    @PostMapping("/get/seckill/voucher/order-id")
+    public Result getSeckillOrderId(@RequestBody SeckillOrderQueryDto dto) {
+        if (dto == null || dto.getOrderId() == null) {
+            return Result.fail("订单号不能为空");
+        }
+        return voucherOrderService.getOrder(dto.getOrderId());
+    }
+
+    /** plus 前端：查询当前用户对某张券的有效订单号（已购/已自动发券返回订单号，否则 data 为空） */
+    @PostMapping("/get/seckill/voucher/order-id/by/voucher-id")
+    public Result getSeckillOrderIdByVoucherId(@RequestBody VoucherOrderVoucherDto dto) {
+        if (dto == null || dto.getVoucherId() == null) {
+            return Result.fail("优惠券id不能为空");
+        }
+        return voucherOrderService.getOrderIdByVoucherId(dto.getVoucherId());
+    }
+
+    /** plus 前端：按优惠券id取消当前用户的有效订单 */
+    @PostMapping("/cancel")
+    public Result cancelOrderByVoucherId(@RequestBody VoucherOrderVoucherDto dto) {
+        if (dto == null || dto.getVoucherId() == null) {
+            return Result.fail("优惠券id不能为空");
+        }
+        return voucherOrderService.cancelOrderByVoucherId(dto.getVoucherId());
     }
 }
