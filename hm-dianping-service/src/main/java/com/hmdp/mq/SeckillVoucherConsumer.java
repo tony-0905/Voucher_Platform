@@ -7,6 +7,7 @@ import com.hmdp.service.IVoucherOrderService;
 import com.hmdp.service.SeckillRollbackService;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
@@ -20,6 +21,9 @@ public class SeckillVoucherConsumer {
 
     @Resource
     private SeckillRollbackService rollbackService;
+
+    @Value("${hmdp.kafka.message-timeout-ms:30000}")
+    private long messageTimeoutMs;
 
     @KafkaListener(topics = "${hmdp.kafka.topic.seckill-voucher}")
     public void onMessage(String value, Acknowledgment ack) {
@@ -39,8 +43,8 @@ public class SeckillVoucherConsumer {
 
         log.info("收到秒杀消息：{}", value);
         long delay = System.currentTimeMillis() - msg.getProducerTime();
-        if (delay > 10_000L) {
-            log.warn("秒杀消息延迟 {}ms，丢弃，orderId={}", delay, msg.getOrderId());
+        if (delay > messageTimeoutMs) {
+            log.warn("秒杀消息延迟 {}ms（阈值 {}ms），丢弃，orderId={}", delay, messageTimeoutMs, msg.getOrderId());
             rollbackService.rollbackAfterDeduct(msg, true, "timeout");
             ack.acknowledge();
             return;

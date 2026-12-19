@@ -8,8 +8,8 @@ import com.baomidou.mybatisplus.extension.service.IService;
  *  服务类
  * </p>
  *
- * @author 虎哥
- * @since 2021-12-24
+ * @author 阿龙
+ * @since 2026-12-19
  */
 public interface IUserInfoService extends IService<UserInfo> {
 

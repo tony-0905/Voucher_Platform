@@ -42,8 +42,8 @@ import java.util.concurrent.TimeUnit;
  *  服务实现类
  * </p>
  *
- * @author 虎哥
- * @since 2021-12-22
+ * @author 阿龙
+ * @since 2026-12-19
  */
 @Slf4j
 @Service
@@ -254,11 +254,11 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         if (order == null || !Integer.valueOf(OrderStatus.NORMAL.getCode()).equals(order.getStatus())) {
             return Result.fail("订单不存在或已取消");
         }
-        doCancel(order);
+        doCancel(order, BusinessType.CANCEL, "user cancel");
         return Result.ok(true);
     }
 
-    private void doCancel(VoucherOrder order) {
+    private void doCancel(VoucherOrder order, BusinessType businessType, String detail) {
         Long voucherId = order.getVoucherId();
         Long userId = order.getUserId();
 
@@ -288,7 +288,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         // 3. 写恢复流水（恢复方向：before=恢复前库存，after=恢复后库存）
         reconcileLogService.saveRestoreLog(order.getId(), userId, voucherId,
                 snowflakeIdGenerator.nextId(), stockBefore, stockBefore + 1,
-                BusinessType.CANCEL, "user cancel");
+                businessType, detail);
 
         // 4. Redis 恢复放到事务提交后：DB 没提交成功就不改 Redis
         TransactionSynchronizationManager.registerSynchronization(
@@ -296,7 +296,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     @Override
                     public void afterCommit() {
                         rollbackService.restore(voucherId, userId, order.getId(),
-                                stockBefore, stockBefore + 1, true, "cancel");
+                                stockBefore, stockBefore + 1, true, detail);
                     }
                 });
     }
@@ -320,6 +320,6 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             log.info("延迟取消：订单无需取消 orderId={}", orderId);
             return;
         }
-        doCancel(order);
+        doCancel(order, BusinessType.TIMEOUT, "timeout cancel");
     }
 }

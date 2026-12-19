@@ -10,8 +10,8 @@ import com.hmdp.entity.User;
  *  服务类
  * </p>
  *
- * @author 虎哥
- * @since 2021-12-22
+ * @author 阿龙
+ * @since 2026-12-19
  */
 public interface IUserService extends IService<User> {
 

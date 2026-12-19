@@ -1,7 +1,8 @@
 package com.hmdp.utils;
 
 /**
- * @author 虎哥
+ * @author 阿龙
+ * @since 2026-12-19
  */
 public abstract class RegexPatterns {
     /**

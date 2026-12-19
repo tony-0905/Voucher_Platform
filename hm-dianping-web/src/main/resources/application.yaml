@@ -1,5 +1,6 @@
 server:
   port: 8081
+  shutdown: graceful
 
 hmdp:
   id:
@@ -19,6 +20,7 @@ hmdp:
   kafka:
     topic:
       seckill-voucher: hmdp-seckill-voucher
+    message-timeout-ms: 30000   # 消费端超时丢弃阈值（原写死 10_000；放宽到 30s 覆盖 rebalance）
   redis:
     prefix: hmdp
   bloom:
@@ -40,6 +42,11 @@ seckill:
 spring:
   application:
     name: hmdp
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  task:
+    scheduling:
+      pool.size: 2
   datasource:
     driver-class-name: org.apache.shardingsphere.driver.ShardingSphereDriver
     url: jdbc:shardingsphere:classpath:shardingsphere.yaml
@@ -76,6 +83,9 @@ spring:
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       max-poll-records: 50
+      properties:
+        session.timeout.ms: 10000     # 默认 45s；缩短宕机成员踢出时间
+        heartbeat.interval.ms: 3000   # ≤ session.timeout / 3
     listener:
       ack-mode: manual_immediate
       concurrency: 3

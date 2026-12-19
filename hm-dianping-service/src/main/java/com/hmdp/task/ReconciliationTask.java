@@ -37,7 +37,7 @@ public class ReconciliationTask {
     private RedissonClient redisson;
 
     /** 每 5 分钟跑一次；多实例下用 Redisson 锁保证只有一个实例在干活 */
-    @Scheduled(cron = "0 */5 * * * ?")
+    @Scheduled(cron = "0 */5 * * * ?")// 每 5 分钟跑一次对账
     public void run() {
         RLock lock = redisson.getLock("lock:reconcile:seckill");
         if (!lock.tryLock()) {
