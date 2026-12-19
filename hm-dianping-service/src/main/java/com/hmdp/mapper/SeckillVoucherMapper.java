@@ -17,4 +17,7 @@ public interface SeckillVoucherMapper extends BaseMapper<SeckillVoucher> {
 
     @Update("UPDATE tb_seckill_voucher SET stock = stock + 1 WHERE voucher_id = #{voucherId} AND stock < init_stock")
     int rollbackStock(@Param("voucherId") Long voucherId);
+
+    @Update("UPDATE tb_seckill_voucher SET init_stock = init_stock + #{delta}, stock = stock + #{delta} WHERE voucher_id = #{voucherId}")
+    int addStock(@Param("voucherId") Long voucherId, @Param("delta") int delta);
 }

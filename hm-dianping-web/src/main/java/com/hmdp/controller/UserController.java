@@ -35,6 +35,18 @@ public class UserController {
     private IUserInfoService userInfoService;
 
     /**
+     * 当前登录用户更新等级
+     */
+    @PostMapping("/level/update")
+    public Result<Void> updateUserLevel(@RequestParam("newLevel") Integer newLevel) {
+        UserDTO current = UserHolder.getUser();
+        if (current == null) {
+            return Result.fail("未登录");
+        }
+        return userInfoService.updateUserLevel(current.getId(), newLevel);
+    }
+
+    /**
      * 发送手机验证码
      */
     @PostMapping("code")

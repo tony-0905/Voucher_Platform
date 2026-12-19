@@ -5,7 +5,6 @@ import com.hmdp.exception.ArgumentException;
 import com.hmdp.exception.ArgumentError;
 import com.hmdp.exception.HmdpFrameException;
 import com.hmdp.dto.Result;
-import com.hmdp.exception.ChatException;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.validation.BindingResult;
@@ -43,12 +42,6 @@ public class WebExceptionAdvice {
                         fieldError.getDefaultMessage()))
                 .collect(Collectors.toList());
         return Result.fail(errors);
-    }
-
-    // 聊天是 WebSocket，但 REST 里也可能抛，保留原始文案
-    @ExceptionHandler(ChatException.class)
-    public Result<Void> handleChat(ChatException e) {
-        return Result.fail(e.getMessage());
     }
 
     @ExceptionHandler(Throwable.class)

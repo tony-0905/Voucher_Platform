@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Configuration;
 public class DelayQueueConfig {
 
     public static final String ORDER_CANCEL_QUEUE = "hmdp:delay:order:cancel";
+    public static final String VOUCHER_REMINDER_QUEUE = "hmdp:delay:voucher:reminder";
 
     @Bean
     public RBlockingQueue<String> orderCancelQueue(RedissonClient client) {
@@ -22,6 +23,18 @@ public class DelayQueueConfig {
     public RDelayedQueue<String> orderCancelDelayedQueue(
             RedissonClient client,
             @Qualifier("orderCancelQueue") RBlockingQueue<String> queue) {
+        return client.getDelayedQueue(queue);
+    }
+
+    @Bean
+    public RBlockingQueue<String> voucherReminderQueue(RedissonClient client) {
+        return client.getBlockingQueue(VOUCHER_REMINDER_QUEUE, StringCodec.INSTANCE);
+    }
+
+    @Bean
+    public RDelayedQueue<String> voucherReminderDelayedQueue(
+            RedissonClient client,
+            @Qualifier("voucherReminderQueue") RBlockingQueue<String> queue) {
         return client.getDelayedQueue(queue);
     }
 }

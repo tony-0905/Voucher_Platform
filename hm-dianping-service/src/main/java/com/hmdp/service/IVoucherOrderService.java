@@ -21,6 +21,8 @@ public interface IVoucherOrderService extends IService<VoucherOrder> {
 
     boolean createVoucherOrder(SeckillVoucherMessage msg);
 
+    void afterConsumeSuccess(SeckillVoucherMessage msg);
+
     Result getOrder(Long orderId);
 
     Result cancelOrder(Long orderId);

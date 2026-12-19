@@ -52,17 +52,26 @@ public class SeckillVoucherConsumer {
 
         try {
             voucherOrderService.createVoucherOrder(msg);
-            ack.acknowledge();
         } catch (VoucherOrderExistException e) {
             // 订单已存在：之前其实成功了（重复消费/重试），不能 srem 用户
             log.warn("订单已存在，跳过，orderId={}", msg.getOrderId());
             rollbackService.rollbackAfterDeduct(msg, false, "order exist");
             ack.acknowledge();
+            return;
         } catch (Exception e) {
             log.error("创建订单失败，orderId={}", msg.getOrderId(), e);
             rollbackService.rollbackAfterDeduct(msg, true, "consume failed");
             // 失败已补偿，ack 掉；不 ack 会重新投递 → 重复补偿
             ack.acknowledge();
+            return;
         }
+
+        // 订单已提交成功，后续清理订阅/统计 Top 买家/通知都是旁路，失败不影响订单与 ACK
+        try {
+            voucherOrderService.afterConsumeSuccess(msg);
+        } catch (Exception e) {
+            log.error("消费成功后续处理失败，不影响已落库订单 orderId={}", msg.getOrderId(), e);
+        }
+        ack.acknowledge();
     }
 }

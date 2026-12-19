@@ -24,7 +24,15 @@ public enum RedisKeyManage {
     SECKILL_STOCK("seckill:stock:{%s}", "秒杀库存"),
     SECKILL_VOUCHER("seckill:voucher:{%s}", "秒杀券详情缓存"),
     SECKILL_VOUCHER_NULL("seckill:voucher:null:{%s}", "秒杀券空值缓存"),
-    SECKILL_TRACE_LOG("seckill:trace:log:{%s}", "秒杀扣减流水");
+    SECKILL_TRACE_LOG("seckill:trace:log:{%s}", "秒杀扣减流水"),
+    SECKILL_SUBSCRIBE_USER("seckill:subscribe:user:{%s}", "秒杀券订阅用户集合"),
+    SECKILL_SUBSCRIBE_ZSET("seckill:subscribe:zset:{%s}", "秒杀券订阅先后队列"),
+    SECKILL_USER_LEVEL_MEMBERS("seckill:user:level:{%s}:members", "会员等级用户集合"),
+    SECKILL_SUBSCRIBE_STATUS("seckill:subscribe:status:{%s}", "秒杀券订阅状态"),
+    SECKILL_SHOP_TOP_BUYERS_DAILY("seckill:shop:topbuyers:daily:{%s}:%s", "店铺每日Top买家"),
+    SECKILL_SHOP_TOP_BUYERS_UNION("seckill:shop:topbuyers:union:{%s}:%s", "店铺Top买家临时并集"),
+    SECKILL_AUTOISSUE_NOTIFY_DEDUP("seckill:autoissue:notify:dedup:{%s}:%s", "自动发券通知去重"),
+    SECKILL_REMINDER_NOTIFY_DEDUP("seckill:reminder:notify:dedup:{%s}:%s", "开抢提醒通知去重");
 
 
     private final String key;

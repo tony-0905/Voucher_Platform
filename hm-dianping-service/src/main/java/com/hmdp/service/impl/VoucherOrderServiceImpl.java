@@ -18,6 +18,7 @@ import com.hmdp.mapper.VoucherOrderMapper;
 import com.hmdp.model.SeckillVoucherFullModel;
 import com.hmdp.mq.SeckillVoucherProducer;
 import com.hmdp.mq.message.SeckillVoucherMessage;
+import com.hmdp.redis.RedisCache;
 import com.hmdp.redis.RedisKeyBuild;
 import com.hmdp.service.*;
 import com.hmdp.utils.UserHolder;
@@ -25,6 +26,7 @@ import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RDelayedQueue;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -73,6 +75,21 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Resource
     private IVoucherReconcileLogService reconcileLogService;
 
+    @Resource
+    private IUserInfoService userInfoService;
+
+    @Resource
+    private ISeckillAutoIssueService seckillAutoIssueService;
+
+    @Resource
+    private ITopBuyerService topBuyerService;
+
+    @Resource
+    private IAutoIssueNotifyService autoIssueNotifyService;
+
+    @Resource
+    private RedisCache redisCache;
+
     @Value("${hmdp.order.cancel-delay-seconds:900}")
     private long cancelDelaySeconds;
 
@@ -83,6 +100,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
         // 1. 券详情（缓存）+ 库存 key 懒加载，必须在 Lua 之前
         SeckillVoucherFullModel sv = seckillVoucherService.queryByVoucherId(voucherId);
+        userInfoService.verifyUserLevel(sv, userId);
         seckillVoucherService.loadVoucherStock(voucherId);
 
         // 2. 生成订单号和 traceId
@@ -217,6 +235,63 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     }
 
     @Override
+    public void afterConsumeSuccess(SeckillVoucherMessage msg) {
+        if (msg == null || msg.getVoucherId() == null || msg.getUserId() == null) {
+            return;
+        }
+        Long voucherId = msg.getVoucherId();
+        Long userId = msg.getUserId();
+        String uid = String.valueOf(userId);
+
+        // 1. 清理订阅队列 + 写自动发券/已购成功状态（只清 Redis，不影响已提交订单）
+        try {
+            StringRedisTemplate raw = redisCache.raw();
+            String subscribeUserKey = RedisKeyBuild.rawKey(RedisKeyManage.SECKILL_SUBSCRIBE_USER, voucherId);
+            String subscribeZsetKey = RedisKeyBuild.rawKey(RedisKeyManage.SECKILL_SUBSCRIBE_ZSET, voucherId);
+            Long removedSet = raw.opsForSet().remove(subscribeUserKey, uid);
+            Long removedZset = raw.opsForZSet().remove(subscribeZsetKey, uid);
+            boolean autoIssue = Boolean.TRUE.equals(msg.getAutoIssue());
+            boolean wasSubscribed = (removedSet != null && removedSet > 0) || (removedZset != null && removedZset > 0);
+            if (autoIssue || wasSubscribed) {
+                RedisKeyBuild statusKey = RedisKeyBuild.createRedisKey(
+                        RedisKeyManage.SECKILL_SUBSCRIBE_STATUS, voucherId);
+                redisCache.putHash(statusKey, uid, SubscribeStatus.SUCCESS.getCode(),
+                        Duration.ofSeconds(statusTtlSeconds(voucherId)));
+            }
+        } catch (Exception e) {
+            log.error("消费成功清理订阅状态失败 voucherId={} userId={} orderId={}",
+                    voucherId, userId, msg.getOrderId(), e);
+        }
+
+        // 2. Top 买家日榜 +1
+        try {
+            topBuyerService.recordPurchase(voucherId, userId);
+        } catch (Exception e) {
+            log.error("消费成功更新 Top 买家失败 voucherId={} userId={} orderId={}",
+                    voucherId, userId, msg.getOrderId(), e);
+        }
+
+        // 3. 自动发券成功通知（只有 autoIssue=true 才通知，内部 Redis 去重）
+        if (Boolean.TRUE.equals(msg.getAutoIssue())) {
+            try {
+                autoIssueNotifyService.sendAutoIssueNotify(voucherId, userId, msg.getOrderId());
+            } catch (Exception e) {
+                log.error("自动发券通知失败 voucherId={} userId={} orderId={}",
+                        voucherId, userId, msg.getOrderId(), e);
+            }
+        }
+    }
+
+    private long statusTtlSeconds(Long voucherId) {
+        SeckillVoucherFullModel voucher = seckillVoucherService.queryByVoucherId(voucherId);
+        long ttlToEnd = 1L;
+        if (voucher != null && voucher.getEndTime() != null) {
+            ttlToEnd = Math.max(Duration.between(LocalDateTime.now(), voucher.getEndTime()).getSeconds(), 1L);
+        }
+        return ttlToEnd + Duration.ofDays(1).getSeconds();
+    }
+
+    @Override
     public Result getOrder(Long orderId) {
         Long userId = UserHolder.getUser().getId();
         VoucherOrderRouter  router = routerService.getByOrderId(orderId);
@@ -290,13 +365,23 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 snowflakeIdGenerator.nextId(), stockBefore, stockBefore + 1,
                 businessType, detail);
 
-        // 4. Redis 恢复放到事务提交后：DB 没提交成功就不改 Redis
+        // 4. Redis 恢复放到事务提交后：DB 没提交成功就不改 Redis；恢复后再把空出的资格按订阅顺序自动发券
         TransactionSynchronizationManager.registerSynchronization(
                 new TransactionSynchronization() {
                     @Override
                     public void afterCommit() {
                         rollbackService.restore(voucherId, userId, order.getId(),
                                 stockBefore, stockBefore + 1, true, detail);
+                        try {
+                            topBuyerService.recordCancel(voucherId, userId, order.getCreateTime());
+                        } catch (Exception e) {
+                            log.error("取消订单扣减 Top 买家失败 voucherId={} userId={}", voucherId, userId, e);
+                        }
+                        try {
+                            seckillAutoIssueService.autoIssueVoucherToEarliestSubscriber(voucherId, userId);
+                        } catch (Exception e) {
+                            log.error("取消订单后自动发券失败 voucherId={} excludeUserId={}", voucherId, userId, e);
+                        }
                     }
                 });
     }

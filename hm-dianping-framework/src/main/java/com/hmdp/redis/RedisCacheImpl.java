@@ -1,5 +1,6 @@
 package com.hmdp.redis;
 
+import cn.hutool.core.convert.Convert;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONUtil;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -26,6 +27,9 @@ public class RedisCacheImpl implements RedisCache {
         }
         if (String.class.equals(type)) {
             return type.cast(value);
+        }
+        if (Number.class.isAssignableFrom(type) || Boolean.class.equals(type) || Character.class.equals(type)) {
+            return Convert.convert(type, value);
         }
         return JSONUtil.toBean(value, type);
     }
@@ -86,6 +90,9 @@ public class RedisCacheImpl implements RedisCache {
         if (String.class.equals(type)) {
             return type.cast(value.toString());
         }
+        if (Number.class.isAssignableFrom(type) || Boolean.class.equals(type) || Character.class.equals(type)) {
+            return Convert.convert(type, value);
+        }
         return JSONUtil.toBean(value.toString(), type);
     }
 
@@ -105,6 +112,13 @@ public class RedisCacheImpl implements RedisCache {
 
     private String toJson(Object value) {
         // String 必须原样存，不能 JSON 序列化成带引号的 "\"abc\""
-        return value instanceof String ? (String) value : JSONUtil.toJsonStr(value);
+        if (value instanceof String) {
+            return (String) value;
+        }
+        // 基本类型直接存字面量：Hutool 的 JSONUtil.toJsonStr(Integer) 会序列化成 "{}"
+        if (value instanceof Number || value instanceof Boolean || value instanceof Character) {
+            return String.valueOf(value);
+        }
+        return JSONUtil.toJsonStr(value);
     }
 }

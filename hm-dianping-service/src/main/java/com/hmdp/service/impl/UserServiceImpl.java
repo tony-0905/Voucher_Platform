@@ -6,6 +6,7 @@ import cn.hutool.core.lang.UUID;
 import cn.hutool.core.util.RandomUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.hmdp.constant.RedisKeyManage;
 import com.hmdp.dto.LoginFormDTO;
 import com.hmdp.dto.Result;
 import com.hmdp.dto.UserDTO;
@@ -14,6 +15,7 @@ import com.hmdp.entity.UserInfo;
 import com.hmdp.entity.UserPhone;
 import com.hmdp.id.SnowflakeIdGenerator;
 import com.hmdp.mapper.UserMapper;
+import com.hmdp.redis.RedisKeyBuild;
 import com.hmdp.service.IUserInfoService;
 import com.hmdp.service.IUserPhoneService;
 import com.hmdp.service.IUserService;
@@ -29,6 +31,8 @@ import org.springframework.data.redis.connection.BitFieldSubCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -227,8 +231,35 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         userPhone.setPhone(phone);
         userPhoneService.save(userPhone);
 
+        // 事务提交后再写 Redis 等级集合，避免事务回滚留下脏成员；失败只记日志，后续可由回填脚本修复
+        addUserToLevelSetAfterCommit(userId, info.getLevel());
 
         return user;
+    }
+
+    private void addUserToLevelSetAfterCommit(Long userId, Integer level) {
+        if (userId == null || level == null || level <= 0) {
+            return;
+        }
+        String levelSetKey = RedisKeyBuild.rawKey(RedisKeyManage.SECKILL_USER_LEVEL_MEMBERS, level);
+        String uid = String.valueOf(userId);
+        Runnable action = () -> {
+            try {
+                redis.opsForSet().add(levelSetKey, uid);
+            } catch (Exception e) {
+                log.error("注册后维护等级集合失败 userId={} level={}", userId, level, e);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 
     @Override

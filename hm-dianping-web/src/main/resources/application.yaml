@@ -38,6 +38,33 @@ seckill:
   access-token:
     enabled: true
     ttl-seconds: 30
+  autoissue:
+    notify:
+      dedup-seconds: 300
+  top-buyers:
+    ttl-days: 90
+  reminder:
+    ahead-seconds: 120
+    dedup:
+      window-seconds: 1800
+    notify:
+      sms:
+        enabled: false
+        to: ""
+      app:
+        enabled: false
+    default:
+      min-level: 1
+    max:
+      users: 1000
+    top:
+      buyers:
+        enabled: true
+        days: 30
+        count: 200
+    user:
+      level:
+        max: 9
 
 spring:
   application:
