@@ -1,6 +1,5 @@
 package com.hmdp.service.impl;
 
-import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.constant.RedisKeyManage;
 import com.hmdp.delay.OrderCancelMessage;
@@ -16,14 +15,13 @@ import com.hmdp.lua.SeckillVoucherDomain;
 import com.hmdp.lua.SeckillVoucherOperate;
 import com.hmdp.mapper.VoucherOrderMapper;
 import com.hmdp.model.SeckillVoucherFullModel;
+import com.hmdp.mq.RocketMqOrderCancelProducer;
 import com.hmdp.mq.message.SeckillVoucherMessage;
 import com.hmdp.redis.RedisKeyBuild;
 import com.hmdp.service.*;
 import com.hmdp.utils.UserHolder;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
-import org.redisson.api.RDelayedQueue;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -34,7 +32,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 
 /**
  * <p>
@@ -57,8 +54,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Resource
     private SnowflakeIdGenerator snowflakeIdGenerator;
 
-    @Resource(name = "orderCancelDelayedQueue")
-    private RDelayedQueue<String> orderCancelDelayedQueue;
+    @Resource
+    private RocketMqOrderCancelProducer rocketMqOrderCancelProducer;
 
     @Resource
     private SeckillVoucherOperate seckillVoucherOperate;
@@ -68,9 +65,6 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
     @Resource
     private IVoucherReconcileLogService reconcileLogService;
-
-    @Value("${hmdp.order.cancel-delay-seconds:900}")
-    private long cancelDelaySeconds;
 
     @Override
     public Result seckillVoucher(Long voucherId) {
@@ -132,14 +126,10 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             OrderCancelMessage message = new OrderCancelMessage(
                     order.getId(), order.getUserId(), order.getVoucherId());
             try {
-                orderCancelDelayedQueue.offer(
-                        JSONUtil.toJsonStr(message),
-                        cancelDelaySeconds,
-                        TimeUnit.SECONDS);
-                log.info("投递延迟取消消息 orderId={}, delay={}s",
-                        order.getId(), cancelDelaySeconds);
+                // RocketMQ 延迟消息：到期后由 RocketMqOrderCancelConsumer 消费并取消未支付订单
+                rocketMqOrderCancelProducer.sendDelay(message);
             } catch (Exception e) {
-                log.error("投递延迟取消消息失败 orderId={}", order.getId(), e);
+                log.error("投递 RocketMQ 延迟取消消息失败 orderId={}", order.getId(), e);
             }
         };
 
@@ -203,7 +193,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         // 5. 写对账流水：和订单同一个事务
         reconcileLogService.saveDeductLog(msg);
 
-        // 6. 延迟取消队列（事务提交后投递）
+        // 6. RocketMQ 延迟取消消息（事务提交后投递）
         scheduleCancel(order);
 
         return true;

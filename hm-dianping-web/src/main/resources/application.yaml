@@ -6,7 +6,14 @@ hmdp:
     worker-id: 1
     data-center-id: 1
   order:
-    cancel-delay-seconds: 900
+    cancel-delay-level: 15   # RocketMQ 延迟级别：15 = 15 分钟（对应 broker messageDelayLevel 第 15 级）
+    # 订单超时取消兜底扫描：RocketMQ 延迟消息负责准点，DB 扫描兜底发送失败/消息丢失/DLQ
+    cancel-scan:
+      interval-ms: 60000        # 扫描间隔 60s
+      initial-delay-ms: 30000   # 应用启动后首次扫描延迟
+      timeout-seconds: 900      # 超过 15 分钟仍为正常(未支付) -> 补偿取消
+      batch-size: 200           # 单轮最多处理条数，剩下的下一轮继续
+      # since: 2026-12-19T00:00:00   # 可选：只扫该时间(ISO)之后创建的订单，默认不限制
   cache:
     shop-logical-seconds: 1200
   kafka:
@@ -24,6 +31,12 @@ hmdp:
         name: voucher-id-bloom
         expected-insertions: 100000
         false-probability: 0.01
+
+rocketmq:
+  name-server: 192.168.100.101:9876
+  producer-group: hmdp-order-cancel-producer
+  consumer-group: hmdp-order-cancel-consumer
+  topic: hmdp-order-cancel-delay-topic
 
 seckill:
   access-token:
