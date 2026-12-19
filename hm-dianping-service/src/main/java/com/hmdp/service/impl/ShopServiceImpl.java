@@ -6,6 +6,8 @@ import cn.hutool.json.JSONUtil;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.hmdp.bloom.BloomFilterHandler;
+import com.hmdp.cache.ShopCacheEntry;
+import com.hmdp.cache.ShopLocalCache;
 import com.hmdp.constant.CacheTtl;
 import com.hmdp.constant.RedisKeyManage;
 import com.hmdp.dto.Result;
@@ -73,21 +75,30 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     @Resource
     private SnowflakeIdGenerator snowflakeIdGenerator;
 
+    @Resource
+    private ShopLocalCache shopLocalCache;
+
     @Value("${hmdp.cache.shop-logical-seconds:1200}")
     private long shopLogicalSeconds;
 
     @Override
     public Result queryGetByid(Long id) {
 
-        // 1. 先查正常缓存（逻辑过期包装）
+        // 0. 先查本地缓存 Caffeine L1（只保存逻辑未过期的快照）
         RedisKeyBuild cacheKey = RedisKeyBuild.createRedisKey(RedisKeyManage.CACHE_SHOP, id);
         RedisKeyBuild nullKey = RedisKeyBuild.createRedisKey(RedisKeyManage.CACHE_SHOP_NULL, id);
+        ShopCacheEntry localEntry = shopLocalCache.get(cacheKey.getRelKey());
+        if (localEntry != null && localEntry.getShop() != null) {
+            return Result.ok(localEntry.getShop());
+        }
 
+        // 1. 先查正常缓存（逻辑过期包装）
         RedisData cacheData = redisCache.get(cacheKey, RedisData.class);
         Shop shop = toShop(cacheData);
         if (shop != null) {
             if (cacheData.getExpireTime() != null
                     && cacheData.getExpireTime().isAfter(LocalDateTime.now())) {
+                shopLocalCache.put(cacheKey.getRelKey(), shop, cacheData.getExpireTime());
                 return Result.ok(shop);
             }
             // 逻辑已过期：先返回旧值，只有一个线程尝试重建
@@ -152,6 +163,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
             Shop shop = getById(id);
             if (shop == null) {
+                shopLocalCache.invalidate(cacheKey.getRelKey());
                 redisCache.set(nullKey, "1", jitter(CacheTtl.SHOP_NULL, 60));
                 return Result.fail(BaseCode.SHOP_NOT_EXIST);
             }
@@ -190,6 +202,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             Shop fresh = getById(id);
             if (fresh == null) {
                 redisCache.del(cacheKey);
+                shopLocalCache.invalidate(cacheKey.getRelKey());
                 redisCache.set(nullKey, "1", jitter(CacheTtl.SHOP_NULL, 60));
                 return;
             }
@@ -218,6 +231,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
         long physicalSeconds = shopLogicalSeconds * 4 + 3600;
         redisCache.set(cacheKey, data, Duration.ofSeconds(physicalSeconds));
+        shopLocalCache.put(cacheKey.getRelKey(), shop, data.getExpireTime());
     }
 
     private Duration jitter(Duration base, long maxExtraSeconds) {
@@ -243,26 +257,32 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
         updateById(shop);
 
-        RedisKeyBuild cacheKey = RedisKeyBuild.createRedisKey(
-                RedisKeyManage.CACHE_SHOP, id);
-        RedisKeyBuild nullKey = RedisKeyBuild.createRedisKey(
-                RedisKeyManage.CACHE_SHOP_NULL, id);
-
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(
                     new TransactionSynchronization() {
                         @Override
                         public void afterCommit() {
-                            redisCache.del(cacheKey, nullKey);
+                            evictShopCache(id);
                             syncShopGeo(old, shop);
                         }
                     });
         } else {
-            redisCache.del(cacheKey, nullKey);
+            evictShopCache(id);
             syncShopGeo(old, shop);
         }
 
         return Result.ok();
+    }
+
+    @Override
+    public void evictShopCache(Long id) {
+        if (id == null) {
+            return;
+        }
+        RedisKeyBuild cacheKey = RedisKeyBuild.createRedisKey(RedisKeyManage.CACHE_SHOP, id);
+        RedisKeyBuild nullKey = RedisKeyBuild.createRedisKey(RedisKeyManage.CACHE_SHOP_NULL, id);
+        shopLocalCache.invalidate(cacheKey.getRelKey());
+        redisCache.del(cacheKey, nullKey);
     }
 
     /**
@@ -365,9 +385,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             return Result.fail("新增店铺失败");
         }
 
-        redisCache.del(RedisKeyBuild.createRedisKey(
-                RedisKeyManage.CACHE_SHOP_NULL,id
-        ));
+        evictShopCache(id);
         shopBloomFilter.add(String.valueOf(id));
 
         // 坐标存在就同步 GEO

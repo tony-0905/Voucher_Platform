@@ -10,6 +10,7 @@ import com.hmdp.dto.UserDTO;
 import com.hmdp.entity.Blog;
 import com.hmdp.entity.Follow;
 import com.hmdp.entity.User;
+import com.hmdp.id.SnowflakeIdGenerator;
 import com.hmdp.mapper.BlogMapper;
 import com.hmdp.service.IBlogService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -45,6 +46,8 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
     private StringRedisTemplate redis;
     @Resource
     private IFollowService iFollowService;
+    @Resource
+    private SnowflakeIdGenerator snowflakeIdGenerator;
 
 
     @Override
@@ -176,6 +179,9 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         // 获取登录用户
         UserDTO user = UserHolder.getUser();
         blog.setUserId(user.getId());
+        if (blog.getId() == null) {
+            blog.setId(snowflakeIdGenerator.nextId());
+        }
         // 保存探店博文
         boolean issucess = this.save(blog);
 
@@ -188,8 +194,8 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
                 user.getId()).list();
 
         for (Follow  follow : followUserIds){
-            //获取粉丝id
-            Long userID = follow.getId();
+            // 粉丝id：follow 表里 user_id 是关注者（粉丝），follow_user_id 是被关注的作者
+            Long userID = follow.getUserId();
             //推送粉丝id
             String key = "feed:"+userID;
             redis.opsForZSet().add(key,blog.getId().toString(),

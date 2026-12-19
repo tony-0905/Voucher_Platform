@@ -1,6 +1,7 @@
 package com.hmdp.service.impl;
 
 
+import com.hmdp.cache.ShopTypeLocalCache;
 import com.hmdp.constant.CacheTtl;
 import com.hmdp.constant.RedisKeyManage;
 import com.hmdp.dto.Result;
@@ -30,6 +31,10 @@ public class ShopTypeServiceImpl extends ServiceImpl<ShopTypeMapper, ShopType> i
  
     @Resource
     private RedisCache redisCache;
+
+    @Resource
+    private ShopTypeLocalCache shopTypeLocalCache;
+
     @Override
     public Result getshiplist() {
 
@@ -37,10 +42,21 @@ public class ShopTypeServiceImpl extends ServiceImpl<ShopTypeMapper, ShopType> i
         RedisKeyBuild key = RedisKeyBuild.createRedisKey(
                 RedisKeyManage.CACHE_SHOP_TYPE
         );
+        String cacheKey = key.getRelKey();
 
-        //查询缓存
+        //先查本地缓存 Caffeine L1
+        List<ShopType> localCache = shopTypeLocalCache.get(cacheKey);
+        if (localCache != null && !localCache.isEmpty()) {
+            return Result.ok(localCache);
+        }
+
+        //查询 Redis 缓存
         if(redisCache.hasKey(key)){
-            return Result.ok(redisCache.getList(key, ShopType.class));
+            List<ShopType> redisCacheList = redisCache.getList(key, ShopType.class);
+            if (redisCacheList != null && !redisCacheList.isEmpty()) {
+                shopTypeLocalCache.put(cacheKey, redisCacheList);
+                return Result.ok(redisCacheList);
+            }
         }
 
         //缓存中不存在，进行查表
@@ -51,7 +67,15 @@ public class ShopTypeServiceImpl extends ServiceImpl<ShopTypeMapper, ShopType> i
         }
         redisCache.set(key, shopTypes,
                 CacheTtl.SHOP_TYPE);
+        shopTypeLocalCache.put(cacheKey, shopTypes);
 
         return Result.ok(shopTypes);
+    }
+
+    @Override
+    public void evictShopTypeCache() {
+        RedisKeyBuild key = RedisKeyBuild.createRedisKey(RedisKeyManage.CACHE_SHOP_TYPE);
+        shopTypeLocalCache.invalidate(key.getRelKey());
+        redisCache.del(key);
     }
 }

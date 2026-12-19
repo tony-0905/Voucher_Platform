@@ -1,6 +1,7 @@
 package com.hmdp.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
+import com.hmdp.cache.SeckillVoucherLocalCache;
 import com.hmdp.constant.RedisKeyManage;
 import com.hmdp.entity.SeckillVoucher;
 import com.hmdp.entity.Voucher;
@@ -44,6 +45,10 @@ public class SeckillVoucherServiceImpl extends ServiceImpl<SeckillVoucherMapper,
 
     @Resource
     private RedissonClient redissonClient;
+
+    @Resource
+    private SeckillVoucherLocalCache seckillVoucherLocalCache;
+
     @Override
     public void loadVoucherStock(Long voucherId) {
         RedisKeyBuild stockKey = RedisKeyBuild.createRedisKey(
@@ -76,39 +81,50 @@ public class SeckillVoucherServiceImpl extends ServiceImpl<SeckillVoucherMapper,
 
     @Override
     public SeckillVoucherFullModel queryByVoucherId(Long voucherId) {
-        //先查缓存
+        // 先查本地缓存 Caffeine L1
         RedisKeyBuild voucherKey = RedisKeyBuild.createRedisKey(RedisKeyManage.SECKILL_VOUCHER, voucherId);
+        String localKey = voucherKey.getRelKey();
+        SeckillVoucherFullModel localCache = seckillVoucherLocalCache.get(localKey);
+        if (localCache != null) {
+            return localCache;
+        }
 
-        SeckillVoucherFullModel cache = redisCache.get(voucherKey,SeckillVoucherFullModel.class);
-        if(cache != null ){
+        // 本地未命中再查 Redis
+        SeckillVoucherFullModel cache = redisCache.get(voucherKey, SeckillVoucherFullModel.class);
+        if (cache != null) {
+            seckillVoucherLocalCache.put(localKey, cache);
             return cache;
         }
         RedisKeyBuild nullKey = RedisKeyBuild.createRedisKey(
-                RedisKeyManage.SECKILL_VOUCHER_NULL,voucherId
+                RedisKeyManage.SECKILL_VOUCHER_NULL, voucherId
         );
-        if(redisCache.hasKey(nullKey)){
+        if (redisCache.hasKey(nullKey)) {
+            seckillVoucherLocalCache.invalidate(localKey);
             throw new HmdpFrameException(BaseCode.VOUCHER_NOT_EXIST);
         }
-        //枪锁重建
+        // 抢锁重建
         RLock lock = redissonClient.getLock("lock:seckill:voucher:" + voucherId);
         lock.lock();
         try {
-            //再查缓存
-            cache = redisCache.get(voucherKey,SeckillVoucherFullModel.class);
-            if(cache != null){
+            // 再查 Redis 缓存
+            cache = redisCache.get(voucherKey, SeckillVoucherFullModel.class);
+            if (cache != null) {
                 log.info("缓存命中");
+                seckillVoucherLocalCache.put(localKey, cache);
                 return cache;
             }
             if (redisCache.hasKey(nullKey)) {
+                seckillVoucherLocalCache.invalidate(localKey);
                 throw new HmdpFrameException(BaseCode.VOUCHER_NOT_EXIST);
             }
             SeckillVoucher seckillVoucher = lambdaQuery().
                     eq(SeckillVoucher::getVoucherId, voucherId).one();
 
             Voucher voucher = voucherMapper.selectById(voucherId);
-            if(seckillVoucher == null || voucher == null){
+            if (seckillVoucher == null || voucher == null) {
                 // 查不到也写 Redis：空值标记，短 TTL 挡缓存穿透
                 redisCache.set(nullKey, "1", Duration.ofMinutes(5));
+                seckillVoucherLocalCache.invalidate(localKey);
                 throw new HmdpFrameException(BaseCode.VOUCHER_NOT_EXIST);
             }
             SeckillVoucherFullModel model = new SeckillVoucherFullModel();
@@ -119,14 +135,26 @@ public class SeckillVoucherServiceImpl extends ServiceImpl<SeckillVoucherMapper,
             Long ttl = Duration.between(LocalDateTime.now(),
                     seckillVoucher.getEndTime()).getSeconds();
             redisCache.set(voucherKey, model, Duration.ofSeconds(Math.max(1L, ttl)));
+            seckillVoucherLocalCache.put(localKey, model);
 
             return model;
-        }finally {
-            if(lock.isHeldByCurrentThread()){
+        } finally {
+            if (lock.isHeldByCurrentThread()) {
                 lock.unlock();
             }
         }
 
+    }
+
+    @Override
+    public void evictVoucherCache(Long voucherId) {
+        if (voucherId == null) {
+            return;
+        }
+        RedisKeyBuild voucherKey = RedisKeyBuild.createRedisKey(RedisKeyManage.SECKILL_VOUCHER, voucherId);
+        RedisKeyBuild nullKey = RedisKeyBuild.createRedisKey(RedisKeyManage.SECKILL_VOUCHER_NULL, voucherId);
+        seckillVoucherLocalCache.invalidate(voucherKey.getRelKey());
+        redisCache.del(voucherKey, nullKey);
     }
 
     @Override

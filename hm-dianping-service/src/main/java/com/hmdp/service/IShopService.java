@@ -18,6 +18,8 @@ public interface IShopService extends IService<Shop> {
 
     Result updateShop(Shop shop);
 
+    void evictShopCache(Long id);
+
     Result queryShopType(Integer typeId, Integer current, Double x, Double y);
 
     Result saveShop(Shop shop);

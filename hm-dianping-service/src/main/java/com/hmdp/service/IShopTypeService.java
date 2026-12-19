@@ -17,4 +17,6 @@ import java.util.List;
 public interface IShopTypeService extends IService<ShopType> {
 
     Result getshiplist();
+
+    void evictShopTypeCache();
 }
