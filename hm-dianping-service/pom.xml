@@ -43,12 +43,5 @@
             <groupId>org.springframework.kafka</groupId>
             <artifactId>spring-kafka</artifactId>
         </dependency>
-
-        <!-- RocketMQ 客户端：延迟消息替换 Redisson 延迟队列 -->
-        <dependency>
-            <groupId>org.apache.rocketmq</groupId>
-            <artifactId>rocketmq-client</artifactId>
-            <version>4.9.7</version>
-        </dependency>
     </dependencies>
 </project>

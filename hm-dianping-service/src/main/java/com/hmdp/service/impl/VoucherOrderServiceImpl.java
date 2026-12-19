@@ -1,5 +1,6 @@
 package com.hmdp.service.impl;
 
+import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.constant.RedisKeyManage;
 import com.hmdp.delay.OrderCancelMessage;
@@ -15,13 +16,15 @@ import com.hmdp.lua.SeckillVoucherDomain;
 import com.hmdp.lua.SeckillVoucherOperate;
 import com.hmdp.mapper.VoucherOrderMapper;
 import com.hmdp.model.SeckillVoucherFullModel;
-import com.hmdp.mq.RocketMqOrderCancelProducer;
+import com.hmdp.mq.SeckillVoucherProducer;
 import com.hmdp.mq.message.SeckillVoucherMessage;
 import com.hmdp.redis.RedisKeyBuild;
 import com.hmdp.service.*;
 import com.hmdp.utils.UserHolder;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.redisson.api.RDelayedQueue;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -32,14 +35,15 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
  * <p>
  *  服务实现类
  * </p>
  *
- * @author along
- * @since 2026-12-18
+ * @author 虎哥
+ * @since 2021-12-22
  */
 @Slf4j
 @Service
@@ -54,17 +58,23 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Resource
     private SnowflakeIdGenerator snowflakeIdGenerator;
 
-    @Resource
-    private RocketMqOrderCancelProducer rocketMqOrderCancelProducer;
+    @Resource(name = "orderCancelDelayedQueue")
+    private RDelayedQueue<String> orderCancelDelayedQueue;
 
     @Resource
     private SeckillVoucherOperate seckillVoucherOperate;
+
+    @Resource
+    private SeckillVoucherProducer seckillVoucherProducer;
 
     @Resource
     private IVoucherOrderRouterService routerService;
 
     @Resource
     private IVoucherReconcileLogService reconcileLogService;
+
+    @Value("${hmdp.order.cancel-delay-seconds:900}")
+    private long cancelDelaySeconds;
 
     @Override
     public Result seckillVoucher(Long voucherId) {
@@ -75,11 +85,9 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         SeckillVoucherFullModel sv = seckillVoucherService.queryByVoucherId(voucherId);
         seckillVoucherService.loadVoucherStock(voucherId);
 
-        // 2. 生成订单号、traceId、消息 id
+        // 2. 生成订单号和 traceId
         long orderId = snowflakeIdGenerator.nextId();
         long traceId = snowflakeIdGenerator.nextId();
-        String messageId = UUID.randomUUID().toString();
-
         long ttlSeconds = Math.max(1L,
                 Duration.between(LocalDateTime.now(), sv.getEndTime()).getSeconds()
                         + Duration.ofDays(1).getSeconds());
@@ -88,8 +96,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         List<String> keys = List.of(
                 RedisKeyBuild.createRedisKey(RedisKeyManage.SECKILL_STOCK, voucherId).getRelKey(),
                 RedisKeyBuild.createRedisKey(RedisKeyManage.SECKILL_ORDER, voucherId).getRelKey(),
-                RedisKeyBuild.createRedisKey(RedisKeyManage.SECKILL_TRACE_LOG, voucherId).getRelKey(),
-                RedisKeyBuild.createRedisKey(RedisKeyManage.SECKILL_OUTBOX).getRelKey());
+                RedisKeyBuild.createRedisKey(RedisKeyManage.SECKILL_TRACE_LOG, voucherId).getRelKey());
 
         String[] args = {
                 voucherId.toString(),
@@ -100,8 +107,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 String.valueOf(orderId),
                 String.valueOf(traceId),
                 String.valueOf(LogType.DEDUCT.getCode()),
-                String.valueOf(ttlSeconds),
-                messageId
+                String.valueOf(ttlSeconds)
         };
 
         SeckillVoucherDomain domain = seckillVoucherOperate.execute(keys, args);
@@ -113,7 +119,14 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             throw new HmdpFrameException(BaseCode.msgOf(domain.getCode()));
         }
 
-        // 4. 消息已由 Lua 原子写入 Outbox，由 SeckillOutboxRelay 异步转发 Kafka
+        // 4. 发 Kafka：失败时在回调里回滚 Redis
+        SeckillVoucherMessage msg = new SeckillVoucherMessage(
+                UUID.randomUUID().toString(),
+                userId, voucherId, orderId, traceId,
+                domain.getBeforeQty(), domain.getDeductQty(), domain.getAfterQty(),
+                System.currentTimeMillis(), Boolean.FALSE);
+        seckillVoucherProducer.send(msg);
+
         return Result.ok(orderId);
     }
 
@@ -126,10 +139,14 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             OrderCancelMessage message = new OrderCancelMessage(
                     order.getId(), order.getUserId(), order.getVoucherId());
             try {
-                // RocketMQ 延迟消息：到期后由 RocketMqOrderCancelConsumer 消费并取消未支付订单
-                rocketMqOrderCancelProducer.sendDelay(message);
+                orderCancelDelayedQueue.offer(
+                        JSONUtil.toJsonStr(message),
+                        cancelDelaySeconds,
+                        TimeUnit.SECONDS);
+                log.info("投递延迟取消消息 orderId={}, delay={}s",
+                        order.getId(), cancelDelaySeconds);
             } catch (Exception e) {
-                log.error("投递 RocketMQ 延迟取消消息失败 orderId={}", order.getId(), e);
+                log.error("投递延迟取消消息失败 orderId={}", order.getId(), e);
             }
         };
 
@@ -193,7 +210,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         // 5. 写对账流水：和订单同一个事务
         reconcileLogService.saveDeductLog(msg);
 
-        // 6. RocketMQ 延迟取消消息（事务提交后投递）
+        // 6. 延迟取消队列（事务提交后投递）
         scheduleCancel(order);
 
         return true;

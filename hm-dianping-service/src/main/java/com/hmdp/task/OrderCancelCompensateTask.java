@@ -18,8 +18,8 @@ import java.util.List;
 
 /**
  * 订单超时取消的 DB 兜底扫描：
- * RocketMQ 延迟消息负责准点取消；若建单 afterCommit 发送失败、Broker 丢消息或重试耗尽进 DLQ，
- * 本任务扫描超过 timeout 仍为 NORMAL 的订单，调用幂等的 cancelIfUnpaid 补偿取消（DB 库存+1、恢复流水、Redis 恢复）。
+ * Redisson 延迟队列无 ACK、可能丢消息，本任务扫描超过 timeout 仍为 NORMAL 的订单，
+ * 调用幂等的 cancelIfUnpaid 补偿取消（DB 库存+1、恢复流水、Redis 恢复）。
  */
 @Slf4j
 @Component
@@ -73,7 +73,7 @@ public class OrderCancelCompensateTask {
                     voucherOrderService.cancelIfUnpaid(order.getId());
                     processed++;
                 } catch (HmdpFrameException e) {
-                    // 与 RocketMQ 延迟消息/人工取消并发时，条件更新失败；订单已不是正常状态，下一轮不会再扫到
+                    // 与延迟队列消费者/人工取消并发时，条件更新失败；订单已不是正常状态，下一轮不会再扫到
                     log.info("订单超时兜底取消跳过 orderId={}, reason={}", order.getId(), e.getMessage());
                 } catch (Exception e) {
                     log.error("订单超时兜底取消失败，下一轮继续重试 orderId={}", order.getId(), e);

@@ -19,9 +19,9 @@
 | `max.in.flight.requests.per.connection` | 5 | ≤ 5（已满足） |
 | `retention.ms` | 1209600000（14 天） | 1209600000 或按业务；至少 ≥ 最长消费中断时间 |
 | `auto.create.topics.enable` | true | false（topic 由运维预建） |
-| Outbox/消费幂等 | 已实现 | 不变（多副本下仍可能重复，幂等是最后防线） |
+| 生产端可靠性 | 直发 Kafka + 失败回调回滚 Redis + 对账/DB 兜底 | 不变；多副本下仍可能重复，消费端幂等/唯一索引是最后防线 |
 
-**为什么 `acks=all` + RF=1 仍会丢**：leader 只写自己本地盘就回 ack，Relay 收到成功即 `XACK + XDEL` 清掉 Redis Outbox；此时这份消息全集群只有这一份，机器/磁盘坏就丢。
+**为什么 `acks=all` + RF=1 仍会丢**：leader 只写自己本地盘就回 ack，生产者 future 成功即认为发送完成；此时这份消息全集群只有这一份，机器/磁盘坏就丢。
 **目标语义**：RF=3 + `min.insync.replicas=2` + `acks=all`，任意 1 台 broker（含 leader）故障，已 ack 的消息至少在另外 2 台/新 ISR 中存活，不丢已确认消息。
 
 ## 1. 服务端前置
@@ -77,7 +77,7 @@
   ```
 - [ ] broker 全局 `unclean.leader.election.enable=false` 并滚动生效。
 - [ ] 同步确认消费组 `seckill-order` 的 `__consumer_offsets` 主题 RF=3（新集群自动创建时按 §1 配置；旧集群升副本或重建）。
-- [ ] 若要把 `auto.create.topics.enable` 关掉，需确认 RocketMQ 无关、Kafka 所需 topic 都已手动建好。
+- [ ] 若要把 `auto.create.topics.enable` 关掉，需确认 Kafka 所需 topic 都已手动建好。
 
 ## 3. 应用配置（`hm-dianping-web/src/main/resources/application.yaml`）
 
@@ -94,7 +94,7 @@
     max.block.ms: 1000           # 请求线程快速失败，别卡 60s
   ```
 - [ ] consumer 保持：`enable-auto-commit: false`、`ack-mode: manual_immediate`、`concurrency: 3`；生产建议 `session.timeout.ms: 10000`、`heartbeat.interval.ms: 3000` 并使用优雅停机（见 §7）。
-- [ ] 应用代码不需要改：`SeckillOutboxRelay` 的 `KafkaTemplate` 自动走新集群；`SeckillVoucherConsumer` 的 `@KafkaListener` 不变。
+- [ ] 应用代码不需要改：`SeckillVoucherProducer` 的 `KafkaTemplate` 自动走新集群；`SeckillVoucherConsumer` 的 `@KafkaListener` 不变。
 
 ## 4. 上线验证（逐项打勾）
 
@@ -102,10 +102,10 @@
 - [ ] `kafka-topics.sh --describe --under-replicated-partitions`：空；`--unavailable-partitions`：空。
 - [ ] `kafka-broker-api-versions.sh --bootstrap-server ...` 能看到 3 个 broker；`ActiveControllerCount = 1`。
 - [ ] 选一个非 leader 副本停掉（模拟 1 台故障）：producer 仍 `SEND_OK`，ISR 变为 2，`min.insync=2` 仍满足，消费正常；恢复后 ISR 回到 3。
-- [ ] 连续停 2 台（只剩 1 个 ISR）：producer 应报 `NOT_ENOUGH_REPLICAS` / 超时失败（拒绝写而不是假成功）；`SeckillOutboxRelay` 保留 Outbox pending 重试，Kafka 恢复后自动投递（对应 Outbox 故障注入）。
+- [ ] 连续停 2 台（只剩 1 个 ISR）：producer 发送失败（`NOT_ENOUGH_REPLICAS` / 超时拒绝写，而不是假成功）；`SeckillVoucherProducer` 的同步 catch / `whenComplete` 触发 `rollbackAfterDeduct` 回滚 Redis；不会自动补发，恢复后需用户重新秒杀。
 - [ ] 杀死当前 leader（`kafka-leader-election` 或停进程）：Controller 从 ISR 选出新 leader，已 ack 消息不丢；消费端短暂 rebalance 后继续；重复消息由幂等兜住。
-- [ ] 应用切到多副本 bootstrap 后：秒杀正常建单；`XLEN hmdp-seckill:outbox=0`；`XPENDING ... mq-relay=0`；RocketMQ 延迟取消链路不受影响。
-- [ ] 回归 Outbox 故障注入：停所有 Kafka → 秒杀成功但 Outbox pending 增长 → 起 Kafka → pending 清零；若超过 10 秒，消费端按超时规则丢弃并回滚。
+- [ ] 应用切到多副本 bootstrap 后：秒杀正常建单；消费端幂等/超时回滚正常；Redisson 延迟取消队列与 `OrderCancelCompensateTask` DB 兜底扫描不受影响。
+- [ ] 回归失败回滚：停所有 Kafka → 秒杀返回后 `whenComplete`/同步 catch 记发送失败并回滚 Redis（库存 key 被 DEL、用户 srem、trace 写恢复流水），DB 无订单；起 Kafka 后用户可重新抢（与 plus 失败回调回滚语义一致）。
 
 ## 5. 监控告警
 
@@ -115,23 +115,22 @@
   - `LeaderElectionRate / UncleanLeaderElectionsPerSec > 0`（立即 P0）
   - ISR shrink/expand 事件、磁盘使用率 > 75%、网络/请求队列
 - [ ] 应用层：
-  - `XLEN hmdp-seckill:outbox` > 0 持续 30~60 秒
-  - `XPENDING hmdp-seckill:outbox mq-relay` > 0 持续 30~60 秒
-  - Kafka consumer group `seckill-order` lag > 阈值
-  - RocketMQ `%DLQ%hmdp-order-cancel-consumer` 数量 > 0、延迟消息堆积
-  - `OrderCancelCompensateTask` 每轮处理量/失败日志；大量订单靠兜底取消说明 RocketMQ 链路异常
+  - `SeckillVoucherProducer` 发送失败/同步异常日志、`RollbackFailureLog` 或回滚失败日志数量
+  - Kafka consumer group `seckill-order` lag > 阈值、消费失败/超时回滚日志
+  - `OrderCancelCompensateTask` 每轮处理量/失败日志；大量订单靠兜底取消说明 Redisson 延迟队列链路异常
+  - Redisson 延迟取消消费异常日志（`延迟取消订单失败` 等）
 - [ ] 日志：保留 `orderId/msgId` 可检索；发送失败/超时/回滚告警。
 
 ## 6. 注意：不要随手加分区
 
-本 topic 分区 key 是 `userId`（`SeckillOutboxRelay` 用 `payload.userId` 当 key），同一用户进同一分区保证同用户串行。
+本 topic 分区 key 是 `userId`（`SeckillVoucherProducer` 用 `String.valueOf(msg.getUserId())` 当 key），同一用户进同一分区保证同用户串行。
 Kafka 按 `hash(key) % partitionCount` 路由；**把分区数从 3 往上加会改变已有用户的映射**，过渡期同一用户的消息可能落到不同分区并发消费（消费端幂等/唯一索引仍兜底，但顺序保证失效，消费组也要 rebalance）。要扩分区请选低峰、停机/暂停写入评估，别在线随意 `--alter --partitions`。
 
 ## 7. 应用侧与多副本配合的待办（不属于 Kafka 集群改造）
 
 - [ ] 优雅停机：`server.shutdown: graceful` + `spring.lifecycle.timeout-per-shutdown-phase: 30s`，用 SIGTERM/`actuator/shutdown` 而非 `taskkill /F`。
 - [ ] Kafka consumer：`session.timeout.ms: 10000`、`heartbeat.interval.ms: 3000`，并评估 10 秒超时丢弃阈值是否放宽到 30 秒（业务 SLA 取舍）。
-- [ ] Outbox 多实例部署：relay consumer 名不能都叫 `relay-1`，需按实例唯一 + 定时 `XAUTOCLAIM` 认领孤儿 pending；Redis Cluster 需把全局 outbox 改成按 `{voucherId}` 分片 Stream。
+- [ ] Redisson 延迟队列无 ACK：`RBlockingQueue.take()` 后即出队，执行异常只记日志；订单超时取消已由 `OrderCancelCompensateTask`（DB 扫描）+ `cancelIfUnpaid` 幂等兜底；后续 8.x 的到券提醒等新业务使用前要评估丢失风险。
 
 ## 8. 回滚
 
