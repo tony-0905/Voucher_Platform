@@ -58,7 +58,8 @@ public class VoucherController {
      */
     @GetMapping("/list/{shopId}")
     public Result queryVoucherOfShop(@PathVariable("shopId") Long shopId) {
-       return Result.ok(voucherService.queryVoucherOfShop(shopId));
+        // service 已经返回 Result，不能再包一层 Result.ok，否则 data 里会嵌套 {success,data}
+        return voucherService.queryVoucherOfShop(shopId);
     }
     @PostMapping("/subscribe")
     public Result subscribe(@RequestBody VoucherSubscribeDto dto) {

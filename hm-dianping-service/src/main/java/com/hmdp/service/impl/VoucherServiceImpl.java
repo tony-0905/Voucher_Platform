@@ -1,5 +1,6 @@
 package com.hmdp.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import cn.hutool.json.JSONUtil;
 import com.hmdp.constant.RedisKeyManage;
@@ -43,7 +44,9 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -83,10 +86,49 @@ public class VoucherServiceImpl extends ServiceImpl<VoucherMapper, Voucher> impl
 
     @Override
     public Result queryVoucherOfShop(Long shopId) {
-        // 查询优惠券信息
-        List<Voucher> vouchers = getBaseMapper().queryVoucherOfShop(shopId);
-        // 返回结果
-        return Result.ok(vouchers);
+        if (shopId == null) {
+            return Result.fail("店铺id不能为空");
+        }
+        // 分片环境下 tb_voucher 与 tb_seckill_voucher 关联键不同，直接 JOIN 会产生重复的未关联行；
+        // 这里拆成两次简单查询再在内存里组装，保证券列表不重复且库存/时间字段完整。
+        QueryWrapper<Voucher> voucherQuery = new QueryWrapper<>();
+        voucherQuery.eq("shop_id", shopId).eq("status", 1);
+        List<Voucher> vouchers = getBaseMapper().selectList(voucherQuery);
+        if (vouchers == null || vouchers.isEmpty()) {
+            return Result.ok(new ArrayList<>());
+        }
+        List<Long> voucherIds = new ArrayList<>();
+        for (Voucher voucher : vouchers) {
+            voucherIds.add(voucher.getId());
+        }
+        List<SeckillVoucher> seckillVouchers = seckillVoucherService.lambdaQuery()
+                .in(SeckillVoucher::getVoucherId, voucherIds)
+                .list();
+        Map<Long, SeckillVoucher> seckillMap = new HashMap<>();
+        if (seckillVouchers != null) {
+            for (SeckillVoucher seckillVoucher : seckillVouchers) {
+                seckillMap.put(seckillVoucher.getVoucherId(), seckillVoucher);
+            }
+        }
+        List<Voucher> availableVouchers = new ArrayList<>();
+        LocalDateTime now = LocalDateTime.now();
+        for (Voucher voucher : vouchers) {
+            SeckillVoucher seckillVoucher = seckillMap.get(voucher.getId());
+            if (seckillVoucher != null) {
+                // 已结束的秒杀券不再展示在前端可抢购列表里
+                if (seckillVoucher.getEndTime() != null && !seckillVoucher.getEndTime().isAfter(now)) {
+                    continue;
+                }
+                voucher.setStock(seckillVoucher.getStock());
+                voucher.setBeginTime(seckillVoucher.getBeginTime());
+                voucher.setEndTime(seckillVoucher.getEndTime());
+            } else if (Integer.valueOf(1).equals(voucher.getType())) {
+                // 秒杀券缺少秒杀配置，不展示脏数据
+                continue;
+            }
+            availableVouchers.add(voucher);
+        }
+        return Result.ok(availableVouchers);
     }
 
     @Override
